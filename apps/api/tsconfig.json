@@ -1,0 +1,12 @@
+{
+  "extends": "@omsaas/config/tsconfig-nest",
+  "compilerOptions": {
+    "baseUrl": "./",
+    "paths": {
+      "@/*": ["src/*"]
+    },
+    "rootDir": "./",
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*", "test/**/*"]
+}

@@ -1,0 +1,7 @@
+{
+  "extends": "@omsaas/config/tsconfig-base",
+  "compilerOptions": {
+    "rootDir": "./src"
+  },
+  "include": ["src/**/*"]
+}

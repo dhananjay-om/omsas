@@ -197,6 +197,11 @@ export class AddMediaDto {
   position?: number;
 }
 
+export class SetThumbnailDto {
+  @IsUUID()
+  mediaId!: string;
+}
+
 export class ListProductsQueryDto {
   @IsOptional()
   @IsString()

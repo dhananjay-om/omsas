@@ -23,6 +23,7 @@ import {
   CreateProductDto,
   CreateVariantDto,
   ListProductsQueryDto,
+  SetThumbnailDto,
   UpdateProductDto,
   UpdateVariantDto,
 } from './dto/index.js';
@@ -203,5 +204,12 @@ export class ProductsController {
   async removeMedia(@Param('id') id: string, @Param('mediaId') mediaId: string) {
     const tenantId = this.ctx.requireTenant();
     await this.productsService.removeMedia(tenantId, id, mediaId);
+  }
+
+  @Patch(':id/media/thumbnail')
+  @ApiOperation({ summary: 'Set a media item as thumbnail (position 0)' })
+  setThumbnail(@Param('id') id: string, @Body() body: SetThumbnailDto) {
+    const tenantId = this.ctx.requireTenant();
+    return this.productsService.setThumbnail(tenantId, id, body.mediaId);
   }
 }

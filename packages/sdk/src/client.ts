@@ -378,6 +378,10 @@ export class OmsaasClient {
     return this.request<void>('DELETE', `/api/v1/stores/${storeId}/products/${productId}/media/${mediaId}`, undefined, opts);
   }
 
+  setProductThumbnail(storeId: string, productId: string, mediaId: string, opts?: RequestOptions) {
+    return this.request<ProductMedia[]>('PATCH', `/api/v1/stores/${storeId}/products/${productId}/media/thumbnail`, { mediaId }, opts);
+  }
+
   // ---- Collections ----
   listCollections(storeId: string, opts?: RequestOptions) {
     return this.request<Collection[]>('GET', `/api/v1/stores/${storeId}/collections`, undefined, opts);

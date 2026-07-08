@@ -3,13 +3,52 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { browserSdk, readAccessToken } from '@/lib/sdk';
 import type { Product, ProductStatus } from '@omsaas/shared-types';
+
+// ---- Confirm Dialog ----
+function ConfirmDialog({
+  open,
+  title,
+  message,
+  onConfirm,
+  onCancel,
+  loading,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  loading?: boolean;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open) cancelRef.current?.focus();
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      <div className="bg-background rounded-lg shadow-xl border w-full max-w-sm p-6 space-y-4">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{message}</p>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button ref={cancelRef} variant="outline" onClick={onCancel} disabled={loading}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={onConfirm} disabled={loading}>
+            {loading ? 'Deleting…' : 'Delete'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const STATUS_BADGE: Record<ProductStatus, string> = {
   draft: 'bg-gray-100 text-gray-700',
@@ -37,6 +76,9 @@ export default function ProductsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProductStatus | 'all'>('all');
   const [page, setPage] = useState(0);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     const token = readAccessToken();
@@ -74,6 +116,24 @@ export default function ProductsPage() {
     setPage(0);
   }
 
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const token = readAccessToken();
+    if (!token) return;
+    try {
+      await browserSdk(token).deleteProduct(storeId, deleteTarget.id);
+      setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      const e = err as { errors?: Array<{ message: string }> };
+      setDeleteError(e.errors?.[0]?.message ?? 'Failed to delete product');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -87,6 +147,16 @@ export default function ProductsPage() {
       </div>
 
       {error ? <Alert variant="destructive">{error}</Alert> : null}
+      {deleteError ? <Alert variant="destructive">{deleteError}</Alert> : null}
+
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Delete Product"
+        message={`Are you sure you want to delete "${deleteTarget?.title}"? This cannot be undone.`}
+        onConfirm={confirmDelete}
+        onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+        loading={deleting}
+      />
 
       <div className="flex flex-wrap gap-3">
         <Input
@@ -142,7 +212,7 @@ export default function ProductsPage() {
               </thead>
               <tbody>
                 {paged.map((product) => {
-                  const thumb = product.media?.[0]?.url;
+                  const thumb = product.thumbnail_url ?? product.media?.[0]?.url;
                   const thumbAlt = product.media?.[0]?.alt ?? product.title;
                   const variantCount = product.variant_count ?? product.variants?.length ?? 0;
 
@@ -153,13 +223,13 @@ export default function ProductsPage() {
                           <Image
                             src={thumb}
                             alt={thumbAlt}
-                            width={40}
-                            height={40}
+                            width={48}
+                            height={48}
                             unoptimized
-                            className="rounded object-cover"
+                            className="rounded object-cover w-12 h-12"
                           />
                         ) : (
-                          <div className="flex h-10 w-10 items-center justify-center rounded bg-muted text-xs text-muted-foreground">
+                          <div className="flex h-12 w-12 items-center justify-center rounded bg-muted text-xs text-muted-foreground">
                             —
                           </div>
                         )}
@@ -176,12 +246,20 @@ export default function ProductsPage() {
                       <td className="px-4 py-3">{priceRange(product)}</td>
                       <td className="px-4 py-3 text-muted-foreground">{variantCount}</td>
                       <td className="px-4 py-3">
-                        <Link
-                          href={`/stores/${storeId}/products/${product.id}`}
-                          className="text-sm text-primary hover:underline"
-                        >
-                          Edit
-                        </Link>
+                        <div className="flex items-center gap-3">
+                          <Link
+                            href={`/stores/${storeId}/products/${product.id}`}
+                            className="text-sm text-primary hover:underline"
+                          >
+                            Edit
+                          </Link>
+                          <button
+                            onClick={() => setDeleteTarget(product)}
+                            className="text-sm text-destructive hover:underline"
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

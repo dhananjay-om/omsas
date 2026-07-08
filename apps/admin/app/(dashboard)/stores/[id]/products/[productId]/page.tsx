@@ -2,8 +2,8 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,45 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { browserSdk, readAccessToken } from '@/lib/sdk';
 import type { Product, ProductMedia, ProductVariant } from '@omsaas/shared-types';
+
+// ---- Shared Confirm Dialog ----
+function ConfirmDialog({
+  open,
+  title,
+  message,
+  onConfirm,
+  onCancel,
+  loading,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  loading?: boolean;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (open) cancelRef.current?.focus();
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      <div className="bg-background rounded-lg shadow-xl border w-full max-w-sm p-6 space-y-4">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{message}</p>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button ref={cancelRef} variant="outline" onClick={onCancel} disabled={loading}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={onConfirm} disabled={loading}>
+            {loading ? 'Deleting…' : 'Delete'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ---- Product Info Section ----
 
@@ -377,29 +416,37 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
   const [addAlt, setAddAlt] = useState('');
   const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProductMedia | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [settingThumb, setSettingThumb] = useState<string | null>(null);
 
-  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function onFilesChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
     setAddError(null);
     setUploading(true);
     const token = readAccessToken();
     if (!token) return;
     try {
-      const { url } = await browserSdk(token).uploadFile(storeId, file, 'products');
-      const item = await browserSdk(token).addProductMedia(storeId, productId, {
-        url,
-        alt: file.name,
-      });
-      setMedia((prev) => [...prev, item]);
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]!;
+        setUploadProgress(`Uploading ${i + 1} of ${files.length}…`);
+        const { url } = await browserSdk(token).uploadFile(storeId, file, 'products');
+        const item = await browserSdk(token).addProductMedia(storeId, productId, {
+          url,
+          alt: file.name,
+        });
+        setMedia((prev) => [...prev, item]);
+      }
     } catch (err) {
       const error = err as { errors?: Array<{ message: string }> };
       setAddError(error.errors?.[0]?.message ?? 'Upload failed');
     } finally {
       setUploading(false);
+      setUploadProgress('');
       e.target.value = '';
     }
   }
@@ -408,10 +455,8 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
     e.preventDefault();
     setAddError(null);
     setAdding(true);
-
     const token = readAccessToken();
     if (!token) return;
-
     try {
       const item = await browserSdk(token).addProductMedia(storeId, productId, {
         url: addUrl,
@@ -428,21 +473,36 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
     }
   }
 
-  async function onDeleteMedia(mediaId: string) {
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setDeleteError(null);
-    setDeletingId(mediaId);
-
     const token = readAccessToken();
     if (!token) return;
-
     try {
-      await browserSdk(token).deleteProductMedia(storeId, productId, mediaId);
-      setMedia((prev) => prev.filter((m) => m.id !== mediaId));
+      await browserSdk(token).deleteProductMedia(storeId, productId, deleteTarget.id);
+      setMedia((prev) => prev.filter((m) => m.id !== deleteTarget.id));
+      setDeleteTarget(null);
     } catch (err) {
       const e = err as { errors?: Array<{ message: string }> };
       setDeleteError(e.errors?.[0]?.message ?? 'Failed to delete image');
     } finally {
-      setDeletingId(null);
+      setDeleting(false);
+    }
+  }
+
+  async function onSetThumbnail(mediaId: string) {
+    setSettingThumb(mediaId);
+    const token = readAccessToken();
+    if (!token) return;
+    try {
+      const updated = await browserSdk(token).setProductThumbnail(storeId, productId, mediaId);
+      setMedia(updated);
+    } catch (err) {
+      const e = err as { errors?: Array<{ message: string }> };
+      setAddError(e.errors?.[0]?.message ?? 'Failed to set thumbnail');
+    } finally {
+      setSettingThumb(null);
     }
   }
 
@@ -450,14 +510,28 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
     <section className="space-y-4">
       <h2 className="text-lg font-medium">Media</h2>
 
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title="Delete Image"
+        message={`Are you sure you want to delete this image? This cannot be undone.`}
+        onConfirm={confirmDelete}
+        onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+        loading={deleting}
+      />
+
       {deleteError ? <Alert variant="destructive">{deleteError}</Alert> : null}
 
       {media.length === 0 ? (
         <p className="text-sm text-muted-foreground">No images yet.</p>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-          {media.map((m) => (
-            <div key={m.id} className="group relative rounded-lg border overflow-hidden">
+          {media.map((m, idx) => (
+            <div key={m.id} className={`group relative rounded-lg border overflow-hidden ${idx === 0 ? 'ring-2 ring-primary' : ''}`}>
+              {idx === 0 && (
+                <span className="absolute top-1 left-1 z-10 bg-primary text-primary-foreground text-[10px] font-semibold px-1.5 py-0.5 rounded">
+                  Thumbnail
+                </span>
+              )}
               <div className="relative h-32 w-full">
                 <Image
                   src={m.url}
@@ -467,17 +541,25 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
                   className="object-cover"
                 />
               </div>
-              <div className="p-2 flex items-center justify-between gap-1">
-                <span className="truncate text-xs text-muted-foreground">{m.alt ?? m.url}</span>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={deletingId === m.id}
-                  onClick={() => onDeleteMedia(m.id)}
-                  className="shrink-0 text-xs px-2 py-1 h-auto"
-                >
-                  {deletingId === m.id ? '…' : 'Delete'}
-                </Button>
+              <div className="p-2 space-y-1">
+                <span className="block truncate text-xs text-muted-foreground">{m.alt ?? ''}</span>
+                <div className="flex gap-1">
+                  {idx !== 0 && (
+                    <button
+                      onClick={() => onSetThumbnail(m.id)}
+                      disabled={settingThumb === m.id}
+                      className="flex-1 text-[11px] border rounded px-1.5 py-0.5 hover:bg-muted disabled:opacity-50"
+                    >
+                      {settingThumb === m.id ? '…' : 'Set Thumbnail'}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setDeleteTarget(m)}
+                    className="flex-1 text-[11px] border border-destructive text-destructive rounded px-1.5 py-0.5 hover:bg-destructive/10"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -485,24 +567,25 @@ function MediaSection({ storeId, productId, initialMedia }: MediaSectionProps) {
       )}
 
       <div className="border-t pt-4 space-y-3">
-        <h3 className="text-sm font-medium">Add Image</h3>
+        <h3 className="text-sm font-medium">Add Images</h3>
         {addError ? <Alert variant="destructive">{addError}</Alert> : null}
 
-        {/* File upload */}
+        {/* Multi-file upload */}
         <div className="space-y-1">
           <Label className="text-xs">Upload from computer</Label>
           <label className="flex items-center gap-2 cursor-pointer">
             <span className={`inline-flex items-center px-3 py-1.5 rounded border text-sm font-medium ${uploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-muted'}`}>
-              {uploading ? 'Uploading…' : 'Choose File'}
+              {uploading ? uploadProgress || 'Uploading…' : 'Choose Files'}
             </span>
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              multiple
               disabled={uploading}
               className="sr-only"
-              onChange={onFileChange}
+              onChange={onFilesChange}
             />
-            <span className="text-xs text-muted-foreground">JPG, PNG, WebP, GIF, AVIF — max 10MB</span>
+            <span className="text-xs text-muted-foreground">JPG, PNG, WebP, GIF, AVIF — max 10MB each · multiple allowed</span>
           </label>
         </div>
 
@@ -674,10 +757,14 @@ function ProductTaxSection({
 
 export default function ProductDetailPage() {
   const { id: storeId, productId } = useParams<{ id: string; productId: string }>();
+  const router = useRouter();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showDeleteProduct, setShowDeleteProduct] = useState(false);
+  const [deletingProduct, setDeletingProduct] = useState(false);
+  const [deleteProductError, setDeleteProductError] = useState<string | null>(null);
 
   useEffect(() => {
     const token = readAccessToken();
@@ -691,6 +778,22 @@ export default function ProductDetailPage() {
       .finally(() => setLoading(false));
   }, [storeId, productId]);
 
+  async function handleDeleteProduct() {
+    setDeletingProduct(true);
+    setDeleteProductError(null);
+    const token = readAccessToken();
+    if (!token) return;
+    try {
+      await browserSdk(token).deleteProduct(storeId, productId);
+      router.push(`/stores/${storeId}/products`);
+    } catch (err) {
+      const e = err as { errors?: Array<{ message: string }> };
+      setDeleteProductError(e.errors?.[0]?.message ?? 'Failed to delete product');
+      setDeletingProduct(false);
+      setShowDeleteProduct(false);
+    }
+  }
+
   if (loading) {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
@@ -703,15 +806,31 @@ export default function ProductDetailPage() {
 
   return (
     <div className="space-y-10">
-      <div className="flex items-center gap-3">
-        <Link
-          href={`/stores/${storeId}/products`}
-          className="text-sm text-muted-foreground hover:text-foreground"
-        >
-          ← Products
-        </Link>
-        <h1 className="text-2xl font-semibold">{product.title}</h1>
+      <ConfirmDialog
+        open={showDeleteProduct}
+        title="Delete Product"
+        message={`Are you sure you want to delete "${product.title}"? All variants, images, and data will be permanently removed.`}
+        onConfirm={handleDeleteProduct}
+        onCancel={() => { setShowDeleteProduct(false); setDeleteProductError(null); }}
+        loading={deletingProduct}
+      />
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            href={`/stores/${storeId}/products`}
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            ← Products
+          </Link>
+          <h1 className="text-2xl font-semibold">{product.title}</h1>
+        </div>
+        <Button variant="destructive" size="sm" onClick={() => setShowDeleteProduct(true)}>
+          Delete Product
+        </Button>
       </div>
+
+      {deleteProductError ? <Alert variant="destructive">{deleteProductError}</Alert> : null}
 
       <ProductInfoSection
         storeId={storeId}

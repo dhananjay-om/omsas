@@ -636,6 +636,28 @@ export class ProductsService {
     });
   }
 
+  async setThumbnail(tenantId: string, productId: string, mediaId: string): Promise<ProductMediaDto[]> {
+    return this.prisma.withTenantContext(tenantId, async (tx) => {
+      const all = await tx.productMedia.findMany({
+        where: { product_id: productId, tenant_id: tenantId },
+        orderBy: { position: 'asc' },
+      });
+      if (!all.find((m) => m.id === mediaId)) {
+        throw new AppException('NOT_FOUND', 'Media not found');
+      }
+      const others = all.filter((m) => m.id !== mediaId);
+      await tx.productMedia.update({ where: { id: mediaId }, data: { position: 0 } });
+      await Promise.all(
+        others.map((m, i) => tx.productMedia.update({ where: { id: m.id }, data: { position: i + 1 } })),
+      );
+      const updated = await tx.productMedia.findMany({
+        where: { product_id: productId, tenant_id: tenantId },
+        orderBy: { position: 'asc' },
+      });
+      return updated.map((m) => this.toMediaDto(m));
+    });
+  }
+
   // ---- Private helpers ----
 
   private async assertStoreExists(

@@ -151,6 +151,27 @@ psql "$DATABASE_URL" -c "
 "
 ```
 
+## 14. Deploy product media improvements (multi-upload, thumbnail, delete confirm, product delete)
+
+After pulling latest code on the server:
+
+```bash
+cd ~/omsaas
+
+# Rebuild SDK (setProductThumbnail method added)
+pnpm --filter @omsaas/sdk build
+
+# Rebuild API (setThumbnail endpoint added)
+pnpm --filter @omsaas/api build
+pm2 restart omsaas-api --update-env
+
+# Rebuild admin (all UI improvements)
+pnpm --filter @omsaas/admin build
+pm2 restart omsaas-admin
+```
+
+---
+
 ## 13. Deploy product image file upload fix (after git pull)
 
 After pulling latest code on the server:

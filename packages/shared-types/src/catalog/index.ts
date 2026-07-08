@@ -178,6 +178,7 @@ export const ProductSchema = z.object({
   media: z.array(ProductMediaSchema).optional(),
   variant_count: z.number().optional(),
   media_count: z.number().optional(),
+  thumbnail_url: z.string().nullable().optional(),
   created_at: z.string(),
 });
 export type Product = z.infer<typeof ProductSchema>;

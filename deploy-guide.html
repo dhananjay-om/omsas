@@ -1,0 +1,997 @@
+
+<title>OMS SaaS — Production Deployment Guide</title>
+<style>
+  /* ── Tokens ── */
+  :root {
+    --bg:        #0d1117;
+    --surface:   #161b22;
+    --surface2:  #1c2128;
+    --border:    #30363d;
+    --border2:   #21262d;
+    --text:      #e6edf3;
+    --muted:     #8b929e;
+    --accent:    #6366f1;
+    --accent-dim:#6366f130;
+    --green:     #3fb950;
+    --green-bg:  #0d2d1a;
+    --amber:     #d29922;
+    --amber-bg:  #2d1f00;
+    --red:       #f85149;
+    --code-bg:   #0d1117;
+    --pill-bg:   #21262d;
+    --step-line: #21262d;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg:        #ffffff;
+      --surface:   #f6f8fa;
+      --surface2:  #eaeef2;
+      --border:    #d0d7de;
+      --border2:   #e1e4e8;
+      --text:      #1f2328;
+      --muted:     #636c76;
+      --accent:    #4f46e5;
+      --accent-dim:#4f46e515;
+      --green:     #1a7f37;
+      --green-bg:  #d4f0dc;
+      --amber:     #9a6700;
+      --amber-bg:  #fff8c5;
+      --red:       #cf222e;
+      --code-bg:   #f6f8fa;
+      --pill-bg:   #eaeef2;
+      --step-line: #d0d7de;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg:        #ffffff;
+    --surface:   #f6f8fa;
+    --surface2:  #eaeef2;
+    --border:    #d0d7de;
+    --border2:   #e1e4e8;
+    --text:      #1f2328;
+    --muted:     #636c76;
+    --accent:    #4f46e5;
+    --accent-dim:#4f46e515;
+    --green:     #1a7f37;
+    --green-bg:  #d4f0dc;
+    --amber:     #9a6700;
+    --amber-bg:  #fff8c5;
+    --red:       #cf222e;
+    --code-bg:   #f6f8fa;
+    --pill-bg:   #eaeef2;
+    --step-line: #d0d7de;
+  }
+  :root[data-theme="dark"] {
+    --bg:        #0d1117;
+    --surface:   #161b22;
+    --surface2:  #1c2128;
+    --border:    #30363d;
+    --border2:   #21262d;
+    --text:      #e6edf3;
+    --muted:     #8b929e;
+    --accent:    #6366f1;
+    --accent-dim:#6366f130;
+    --green:     #3fb950;
+    --green-bg:  #0d2d1a;
+    --amber:     #d29922;
+    --amber-bg:  #2d1f00;
+    --red:       #f85149;
+    --code-bg:   #0d1117;
+    --pill-bg:   #21262d;
+    --step-line: #21262d;
+  }
+
+  /* ── Reset ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: 15px; -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    line-height: 1.65;
+    min-height: 100vh;
+    padding: 0 1rem 5rem;
+  }
+
+  /* ── Layout ── */
+  .page { max-width: 780px; margin: 0 auto; }
+
+  /* ── Top bar ── */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 1rem 0;
+    margin-bottom: 2.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-brand { display: flex; align-items: center; gap: .6rem; }
+  .topbar-logo {
+    width: 28px; height: 28px; border-radius: 6px;
+    background: var(--accent); display: grid; place-items: center;
+    font-weight: 700; font-size: .7rem; letter-spacing: .05em;
+    color: #fff; flex-shrink: 0;
+  }
+  .topbar-name { font-size: .85rem; font-weight: 600; color: var(--text); }
+  .topbar-name span { color: var(--muted); font-weight: 400; }
+  .theme-btn {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+    padding: .35rem .6rem; cursor: pointer; font-size: .75rem; color: var(--muted);
+    display: flex; align-items: center; gap: .4rem;
+    transition: border-color .15s, color .15s;
+  }
+  .theme-btn:hover { border-color: var(--accent); color: var(--text); }
+
+  /* ── Hero ── */
+  .hero { margin-bottom: 3rem; }
+  .hero-eyebrow {
+    font-size: .7rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: .75rem;
+    display: flex; align-items: center; gap: .5rem;
+  }
+  .hero-eyebrow::before {
+    content: ''; display: block; width: 20px; height: 1px; background: var(--accent);
+  }
+  .hero h1 {
+    font-size: clamp(1.5rem, 4vw, 2.1rem); font-weight: 700; line-height: 1.2;
+    text-wrap: balance; margin-bottom: .75rem; letter-spacing: -.02em;
+  }
+  .hero p { font-size: .95rem; color: var(--muted); max-width: 560px; line-height: 1.7; }
+  .hero-pills { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: 1.1rem; }
+  .pill {
+    background: var(--pill-bg); border: 1px solid var(--border); border-radius: 20px;
+    font-size: .7rem; font-weight: 500; padding: .2rem .65rem; color: var(--muted);
+    font-family: ui-monospace, 'Cascadia Code', 'JetBrains Mono', monospace;
+  }
+  .pill.accent { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+
+  /* ── TOC ── */
+  .toc {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 1.1rem 1.3rem; margin-bottom: 3rem;
+  }
+  .toc-label {
+    font-size: .68rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: .8rem;
+  }
+  .toc-list { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: .25rem; }
+  .toc-list li a {
+    font-size: .82rem; color: var(--muted); text-decoration: none;
+    display: flex; align-items: baseline; gap: .5rem; padding: .18rem 0;
+    transition: color .12s;
+  }
+  .toc-list li a:hover { color: var(--accent); }
+  .toc-list li a .n {
+    font-family: ui-monospace, monospace; font-size: .7rem;
+    color: var(--accent); width: 1.4em; flex-shrink: 0; opacity: .7;
+  }
+  @media (max-width: 500px) { .toc-list { grid-template-columns: 1fr; } }
+
+  /* ── Steps ── */
+  .steps { position: relative; padding-left: 2.8rem; }
+  .steps::before {
+    content: ''; position: absolute; left: .75rem; top: 1rem; bottom: 1rem;
+    width: 1px; background: var(--step-line);
+  }
+  .step { position: relative; margin-bottom: 2.8rem; }
+  .step-num {
+    position: absolute; left: -2.8rem; top: .05rem;
+    width: 1.55rem; height: 1.55rem; border-radius: 50%;
+    background: var(--bg); border: 1px solid var(--border);
+    display: grid; place-items: center;
+    font-size: .68rem; font-weight: 700; color: var(--muted);
+    font-family: ui-monospace, monospace;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .step:target .step-num,
+  .step:hover .step-num {
+    background: var(--accent-dim); border-color: var(--accent); color: var(--accent);
+  }
+  .step-header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: .75rem; margin-bottom: .9rem;
+  }
+  .step-title { font-size: 1rem; font-weight: 700; line-height: 1.3; }
+  .step-tag {
+    font-size: .65rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+    padding: .2rem .55rem; border-radius: 4px; flex-shrink: 0; margin-top: .15rem;
+    font-family: ui-monospace, monospace;
+  }
+  .tag-server { background: var(--green-bg); color: var(--green); }
+  .tag-code   { background: var(--accent-dim); color: var(--accent); }
+  .tag-infra  { background: var(--amber-bg); color: var(--amber); }
+  .tag-config { background: var(--pill-bg); color: var(--muted); }
+
+  .step-body { font-size: .88rem; color: var(--muted); line-height: 1.7; margin-bottom: .9rem; }
+  .step-body p + p { margin-top: .55rem; }
+  .step-body strong { color: var(--text); font-weight: 600; }
+  .step-body a { color: var(--accent); }
+  .step-body ul { padding-left: 1.3rem; margin: .5rem 0; }
+  .step-body li { margin: .2rem 0; }
+
+  /* ── Code blocks ── */
+  .code-wrap { position: relative; margin: .75rem 0; }
+  .code-label {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--surface2); border: 1px solid var(--border); border-bottom: none;
+    padding: .35rem .75rem; border-radius: 8px 8px 0 0;
+    font-size: .68rem; font-weight: 500; color: var(--muted);
+    font-family: ui-monospace, monospace; letter-spacing: .03em;
+  }
+  .copy-btn {
+    background: none; border: 1px solid var(--border); border-radius: 4px;
+    padding: .15rem .5rem; font-size: .65rem; color: var(--muted); cursor: pointer;
+    font-family: inherit; transition: border-color .12s, color .12s;
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .copy-btn.copied { border-color: var(--green); color: var(--green); }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-top: none;
+    border-radius: 0 0 8px 8px;
+    padding: .9rem 1rem; overflow-x: auto;
+    font-family: ui-monospace, 'Cascadia Code', 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: .78rem; line-height: 1.65; color: var(--text);
+    white-space: pre;
+  }
+  .no-label pre { border-radius: 8px; border-top: 1px solid var(--border); }
+  .cm { color: var(--muted); font-style: italic; }  /* comment */
+  .ck { color: #ff7b72; }   /* keyword / key */
+  .cv { color: #79c0ff; }   /* value / string */
+  .cn { color: #d2a8ff; }   /* number / var name */
+  .cp { color: #3fb950; }   /* prompt $ */
+  .ce { color: var(--amber); } /* emphasis / warning word */
+
+  /* ── Callout ── */
+  .callout {
+    border-radius: 8px; border: 1px solid; padding: .75rem 1rem;
+    font-size: .83rem; line-height: 1.6; margin: .75rem 0;
+    display: flex; gap: .65rem;
+  }
+  .callout.warn { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
+  .callout.info { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  .callout.ok   { background: var(--green-bg); border-color: var(--green); color: var(--green); }
+  .callout .ci { flex-shrink: 0; font-size: 1rem; line-height: 1.5; }
+  .callout .ct { color: var(--text); }
+  .callout .ct strong { color: inherit; }
+
+  /* ── Section dividers ── */
+  .phase {
+    display: flex; align-items: center; gap: .75rem;
+    margin: 3rem 0 1.5rem -2.8rem;
+    font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .phase::after {
+    content: ''; flex: 1; height: 1px; background: var(--step-line);
+  }
+  .phase-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0;
+  }
+
+  /* ── Done banner ── */
+  .done {
+    margin-top: 3.5rem; padding: 1.5rem 1.5rem; border-radius: 10px;
+    background: var(--green-bg); border: 1px solid var(--green);
+    text-align: center;
+  }
+  .done h2 { font-size: 1rem; font-weight: 700; color: var(--green); margin-bottom: .4rem; }
+  .done p { font-size: .83rem; color: var(--muted); }
+  .done .services {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .9rem;
+  }
+  .svc-pill {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    font-family: ui-monospace, monospace; font-size: .72rem;
+    padding: .3rem .75rem; color: var(--text);
+  }
+  .svc-pill span { color: var(--green); }
+</style>
+
+<div class="page">
+
+  <!-- Top bar -->
+  <div class="topbar">
+    <div class="topbar-brand">
+      <div class="topbar-logo">OMS</div>
+      <div class="topbar-name">OMS SaaS <span>/ Deployment Guide</span></div>
+    </div>
+    <button class="theme-btn" onclick="toggleTheme()" aria-label="Toggle theme">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+      Toggle theme
+    </button>
+  </div>
+
+  <!-- Hero -->
+  <div class="hero">
+    <div class="hero-eyebrow">Production deployment</div>
+    <h1>Move OMS SaaS to your server</h1>
+    <p>Step-by-step instructions to self-host the full platform — API, Admin, Storefront, Postgres, Redis, MinIO — on any Ubuntu 22.04 VPS with Nginx + PM2.</p>
+    <div class="hero-pills">
+      <span class="pill accent">Ubuntu 22.04 LTS</span>
+      <span class="pill">Node.js 20</span>
+      <span class="pill">pnpm</span>
+      <span class="pill">Docker</span>
+      <span class="pill">Nginx</span>
+      <span class="pill">PM2</span>
+      <span class="pill">Let's Encrypt</span>
+    </div>
+  </div>
+
+  <!-- TOC -->
+  <div class="toc">
+    <div class="toc-label">In this guide</div>
+    <ul class="toc-list">
+      <li><a href="#s1"><span class="n">01</span>Server requirements</a></li>
+      <li><a href="#s2"><span class="n">02</span>Install Node.js + pnpm</a></li>
+      <li><a href="#s3"><span class="n">03</span>Install Docker</a></li>
+      <li><a href="#s4"><span class="n">04</span>Install Nginx + PM2 + Certbot</a></li>
+      <li><a href="#s5"><span class="n">05</span>Upload your code</a></li>
+      <li><a href="#s6"><span class="n">06</span>Generate JWT keys</a></li>
+      <li><a href="#s7"><span class="n">07</span>Create .env files</a></li>
+      <li><a href="#s8"><span class="n">08</span>Start infrastructure</a></li>
+      <li><a href="#s9"><span class="n">09</span>Create MinIO bucket</a></li>
+      <li><a href="#s10"><span class="n">10</span>Build the apps</a></li>
+      <li><a href="#s11"><span class="n">11</span>Run database migrations</a></li>
+      <li><a href="#s12"><span class="n">12</span>Start apps with PM2</a></li>
+      <li><a href="#s13"><span class="n">13</span>Configure Nginx</a></li>
+      <li><a href="#s14"><span class="n">14</span>Enable SSL</a></li>
+      <li><a href="#s15"><span class="n">15</span>PM2 startup on reboot</a></li>
+    </ul>
+  </div>
+
+  <!-- Steps -->
+  <div class="steps">
+
+    <!-- PHASE 1 -->
+    <div class="phase"><div class="phase-dot"></div>Server setup</div>
+
+    <!-- Step 1 -->
+    <div class="step" id="s1">
+      <div class="step-num">01</div>
+      <div class="step-header">
+        <div class="step-title">Server requirements</div>
+        <span class="step-tag tag-server">Server</span>
+      </div>
+      <div class="step-body">
+        <p>You need a VPS running <strong>Ubuntu 22.04 LTS</strong>. Minimum specs:</p>
+        <ul>
+          <li><strong>CPU:</strong> 2 vCPU (4 recommended)</li>
+          <li><strong>RAM:</strong> 4 GB minimum (8 GB recommended)</li>
+          <li><strong>Disk:</strong> 40 GB SSD</li>
+          <li><strong>Open ports:</strong> 22 (SSH), 80 (HTTP), 443 (HTTPS)</li>
+        </ul>
+        <p style="margin-top:.6rem">Point these DNS A records to your server's IP before starting — SSL won't issue without them:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">DNS records</div>
+        <pre><span class="ck">api</span>.<span class="cv">yourdomain.com</span>        A   <span class="cn">YOUR_SERVER_IP</span>
+<span class="ck">admin</span>.<span class="cv">yourdomain.com</span>      A   <span class="cn">YOUR_SERVER_IP</span>
+<span class="ck">store</span>.<span class="cv">yourdomain.com</span>      A   <span class="cn">YOUR_SERVER_IP</span>
+<span class="ck">minio</span>.<span class="cv">yourdomain.com</span>      A   <span class="cn">YOUR_SERVER_IP</span></pre>
+      </div>
+      <div class="callout info">
+        <span class="ci">ℹ</span>
+        <span class="ct">For multi-store storefronts you can also add a wildcard <strong>*.store.yourdomain.com → IP</strong> and a wildcard SSL cert, but a single <code>store.yourdomain.com</code> is enough to start.</span>
+      </div>
+    </div>
+
+    <!-- Step 2 -->
+    <div class="step" id="s2">
+      <div class="step-num">02</div>
+      <div class="step-header">
+        <div class="step-title">Install Node.js 20 LTS + pnpm</div>
+        <span class="step-tag tag-server">Server</span>
+      </div>
+      <div class="step-body">
+        <p>SSH into your server, then run these as <strong>root</strong> or a sudo user. We use <strong>nvm</strong> to manage the Node version.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash — run on server<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># Update system packages</span>
+<span class="cp">$</span> apt update && apt upgrade -y
+
+<span class="cm"># Install build tools needed by some npm packages</span>
+<span class="cp">$</span> apt install -y curl git build-essential
+
+<span class="cm"># Install nvm</span>
+<span class="cp">$</span> curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+<span class="cp">$</span> source ~/.bashrc
+
+<span class="cm"># Install Node.js 20 LTS</span>
+<span class="cp">$</span> nvm install 20
+<span class="cp">$</span> nvm use 20
+<span class="cp">$</span> nvm alias default 20
+
+<span class="cm"># Verify</span>
+<span class="cp">$</span> node -v   <span class="cm"># v20.x.x</span>
+
+<span class="cm"># Install pnpm</span>
+<span class="cp">$</span> npm install -g pnpm
+<span class="cp">$</span> pnpm -v   <span class="cm"># 8.x or 9.x</span></pre>
+      </div>
+    </div>
+
+    <!-- Step 3 -->
+    <div class="step" id="s3">
+      <div class="step-num">03</div>
+      <div class="step-header">
+        <div class="step-title">Install Docker + Docker Compose</div>
+        <span class="step-tag tag-server">Server</span>
+      </div>
+      <div class="step-body">
+        <p>Docker runs <strong>Postgres, Redis, and MinIO</strong> — the three infrastructure services. Your Node.js apps run outside Docker under PM2.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># Install Docker via official script</span>
+<span class="cp">$</span> curl -fsSL https://get.docker.com | sh
+
+<span class="cm"># Add your user to the docker group (skip if running as root)</span>
+<span class="cp">$</span> usermod -aG docker $USER
+<span class="cp">$</span> newgrp docker
+
+<span class="cm"># Verify</span>
+<span class="cp">$</span> docker --version
+<span class="cp">$</span> docker compose version</pre>
+      </div>
+    </div>
+
+    <!-- Step 4 -->
+    <div class="step" id="s4">
+      <div class="step-num">04</div>
+      <div class="step-header">
+        <div class="step-title">Install Nginx, PM2, and Certbot</div>
+        <span class="step-tag tag-server">Server</span>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># Nginx — reverse proxy</span>
+<span class="cp">$</span> apt install -y nginx
+
+<span class="cm"># PM2 — keeps Node.js apps alive</span>
+<span class="cp">$</span> npm install -g pm2
+
+<span class="cm"># Certbot — free SSL from Let's Encrypt</span>
+<span class="cp">$</span> apt install -y certbot python3-certbot-nginx
+
+<span class="cm"># Enable Nginx on boot</span>
+<span class="cp">$</span> systemctl enable nginx
+<span class="cp">$</span> systemctl start nginx</pre>
+      </div>
+    </div>
+
+    <!-- PHASE 2 -->
+    <div class="phase"><div class="phase-dot"></div>Code & configuration</div>
+
+    <!-- Step 5 -->
+    <div class="step" id="s5">
+      <div class="step-num">05</div>
+      <div class="step-header">
+        <div class="step-title">Upload your code to the server</div>
+        <span class="step-tag tag-code">Code</span>
+      </div>
+      <div class="step-body">
+        <p><strong>Option A — Git (recommended):</strong> Push the repo to GitHub/GitLab and clone it on the server.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash — on server<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> mkdir -p /var/www
+<span class="cp">$</span> cd /var/www
+<span class="cp">$</span> git clone https://github.com/<span class="cv">your-org/omsaas.git</span> omsaas
+<span class="cp">$</span> cd omsaas</pre>
+      </div>
+      <div class="step-body" style="margin-top:.75rem">
+        <p><strong>Option B — rsync</strong> from your local machine (run this on your laptop, not the server):</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash — on your local machine<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> rsync -avz --exclude node_modules --exclude .next --exclude dist \
+    /home/orange/Documents/OMSAS/ \
+    <span class="cv">user</span>@<span class="cv">YOUR_SERVER_IP</span>:/var/www/omsaas/</pre>
+      </div>
+    </div>
+
+    <!-- Step 6 -->
+    <div class="step" id="s6">
+      <div class="step-num">06</div>
+      <div class="step-header">
+        <div class="step-title">Generate JWT RSA keys</div>
+        <span class="step-tag tag-config">Config</span>
+      </div>
+      <div class="step-body">
+        <p>The API uses RS256 asymmetric keys to sign JWTs. Generate them once on the server — <strong>never commit these to git</strong>.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash — on server inside /var/www/omsaas<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> mkdir -p apps/api/keys
+<span class="cp">$</span> openssl genrsa -out apps/api/keys/jwt-access-private.pem 4096
+<span class="cp">$</span> openssl rsa \
+    -in  apps/api/keys/jwt-access-private.pem \
+    -pubout \
+    -out apps/api/keys/jwt-access-public.pem
+<span class="cp">$</span> chmod 600 apps/api/keys/jwt-access-private.pem</pre>
+      </div>
+    </div>
+
+    <!-- Step 7 -->
+    <div class="step" id="s7">
+      <div class="step-num">07</div>
+      <div class="step-header">
+        <div class="step-title">Create production .env files</div>
+        <span class="step-tag tag-config">Config</span>
+      </div>
+      <div class="step-body">
+        <p>Create <strong>apps/api/.env</strong> on the server. Replace every <code style="color:var(--amber)">CHANGE_ME</code> value with strong random secrets — use <code>openssl rand -hex 32</code> to generate them.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">apps/api/.env<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">NODE_ENV</span>=<span class="cv">production</span>
+<span class="ck">API_PORT</span>=<span class="cn">4000</span>
+
+<span class="cm"># ── Database ──────────────────────────────────────────────</span>
+<span class="ck">DATABASE_URL</span>=<span class="cv">postgresql://omsaas:CHANGE_ME@localhost:5432/omsaas</span>
+
+<span class="cm"># ── Redis ─────────────────────────────────────────────────</span>
+<span class="ck">REDIS_URL</span>=<span class="cv">redis://:CHANGE_ME@localhost:6379</span>
+
+<span class="cm"># ── JWT ───────────────────────────────────────────────────</span>
+<span class="ck">JWT_ACCESS_PRIVATE_KEY_PATH</span>=<span class="cv">./keys/jwt-access-private.pem</span>
+<span class="ck">JWT_ACCESS_PUBLIC_KEY_PATH</span>=<span class="cv">./keys/jwt-access-public.pem</span>
+<span class="ck">JWT_ACCESS_TTL_SECONDS</span>=<span class="cn">900</span>
+<span class="ck">JWT_REFRESH_TTL_SECONDS</span>=<span class="cn">2592000</span>
+<span class="ck">JWT_ISSUER</span>=<span class="cv">omsaas</span>
+<span class="ck">JWT_AUDIENCE</span>=<span class="cv">omsaas-api</span>
+
+<span class="cm"># ── SMTP (use SendGrid, Mailgun, or AWS SES) ──────────────</span>
+<span class="ck">SMTP_HOST</span>=<span class="cv">smtp.sendgrid.net</span>
+<span class="ck">SMTP_PORT</span>=<span class="cn">587</span>
+<span class="ck">SMTP_USER</span>=<span class="cv">apikey</span>
+<span class="ck">SMTP_PASSWORD</span>=<span class="cv">SG.CHANGE_ME</span>
+<span class="ck">EMAIL_FROM</span>=<span class="cv">no-reply@yourdomain.com</span>
+
+<span class="cm"># ── MinIO / S3 ────────────────────────────────────────────</span>
+<span class="ck">S3_ENDPOINT</span>=<span class="cv">http://localhost:9000</span>
+<span class="ck">S3_REGION</span>=<span class="cv">us-east-1</span>
+<span class="ck">S3_ACCESS_KEY</span>=<span class="cv">omsaas_prod</span>
+<span class="ck">S3_SECRET_KEY</span>=<span class="cv">CHANGE_ME</span>
+<span class="ck">S3_BUCKET</span>=<span class="cv">omsaas-prod</span>
+<span class="ck">S3_FORCE_PATH_STYLE</span>=<span class="cv">true</span>
+
+<span class="cm"># ── App URLs ──────────────────────────────────────────────</span>
+<span class="ck">ADMIN_BASE_URL</span>=<span class="cv">https://admin.yourdomain.com</span>
+<span class="ck">ADMIN_BASE_URL_FOR_LINKS</span>=<span class="cv">https://admin.yourdomain.com</span>
+
+<span class="cm"># ── Rate limits ───────────────────────────────────────────</span>
+<span class="ck">RATE_LIMIT_GLOBAL_PER_MIN</span>=<span class="cn">600</span>
+<span class="ck">LOG_LEVEL</span>=<span class="cv">info</span></pre>
+      </div>
+
+      <div class="step-body" style="margin-top:.9rem">
+        <p>Create <strong>apps/admin/.env.local</strong>:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">apps/admin/.env.local<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">NEXT_PUBLIC_API_BASE_URL</span>=<span class="cv">https://api.yourdomain.com</span></pre>
+      </div>
+
+      <div class="step-body" style="margin-top:.9rem">
+        <p>Create <strong>apps/storefront/.env.local</strong>:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">apps/storefront/.env.local<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">NEXT_PUBLIC_API_BASE_URL</span>=<span class="cv">https://api.yourdomain.com</span></pre>
+      </div>
+
+      <div class="callout warn">
+        <span class="ci">⚠</span>
+        <span class="ct"><strong>Never commit .env files to git.</strong> Add <code>.env*</code> to your <code>.gitignore</code>. Use <code>openssl rand -hex 32</code> to generate unique secrets for DATABASE_URL password, REDIS_URL password, and S3_SECRET_KEY.</span>
+      </div>
+    </div>
+
+    <!-- PHASE 3 -->
+    <div class="phase"><div class="phase-dot"></div>Infrastructure</div>
+
+    <!-- Step 8 -->
+    <div class="step" id="s8">
+      <div class="step-num">08</div>
+      <div class="step-header">
+        <div class="step-title">Start infrastructure services (Docker)</div>
+        <span class="step-tag tag-infra">Docker</span>
+      </div>
+      <div class="step-body">
+        <p>Create a production Docker Compose file — this is separate from the dev one and uses the passwords from your .env:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">docker-compose.prod.yml<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">version</span>: <span class="cv">'3.9'</span>
+<span class="ck">services</span>:
+  <span class="ck">postgres</span>:
+    <span class="ck">image</span>: <span class="cv">postgres:16-alpine</span>
+    <span class="ck">restart</span>: <span class="cv">always</span>
+    <span class="ck">environment</span>:
+      <span class="ck">POSTGRES_USER</span>: <span class="cv">omsaas</span>
+      <span class="ck">POSTGRES_PASSWORD</span>: <span class="cv">CHANGE_ME</span>      <span class="cm"># same as DATABASE_URL password</span>
+      <span class="ck">POSTGRES_DB</span>: <span class="cv">omsaas</span>
+    <span class="ck">volumes</span>:
+      - <span class="cv">postgres_data:/var/lib/postgresql/data</span>
+    <span class="ck">healthcheck</span>:
+      <span class="ck">test</span>: [<span class="cv">'CMD-SHELL'</span>, <span class="cv">'pg_isready -U omsaas -d omsaas'</span>]
+      <span class="ck">interval</span>: <span class="cv">5s</span>
+      <span class="ck">retries</span>: <span class="cn">10</span>
+
+  <span class="ck">redis</span>:
+    <span class="ck">image</span>: <span class="cv">redis:7-alpine</span>
+    <span class="ck">restart</span>: <span class="cv">always</span>
+    <span class="ck">command</span>: <span class="cv">redis-server --requirepass CHANGE_ME</span>   <span class="cm"># same as REDIS_URL password</span>
+    <span class="ck">volumes</span>:
+      - <span class="cv">redis_data:/data</span>
+
+  <span class="ck">minio</span>:
+    <span class="ck">image</span>: <span class="cv">minio/minio:latest</span>
+    <span class="ck">restart</span>: <span class="cv">always</span>
+    <span class="ck">command</span>: <span class="cv">server /data --console-address ':9001'</span>
+    <span class="ck">environment</span>:
+      <span class="ck">MINIO_ROOT_USER</span>: <span class="cv">omsaas_prod</span>        <span class="cm"># matches S3_ACCESS_KEY</span>
+      <span class="ck">MINIO_ROOT_PASSWORD</span>: <span class="cv">CHANGE_ME</span>     <span class="cm"># matches S3_SECRET_KEY</span>
+    <span class="ck">ports</span>:
+      - <span class="cv">'127.0.0.1:9000:9000'</span>
+      - <span class="cv">'127.0.0.1:9001:9001'</span>
+    <span class="ck">volumes</span>:
+      - <span class="cv">minio_data:/data</span>
+
+<span class="ck">volumes</span>:
+  postgres_data:
+  redis_data:
+  minio_data:</pre>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> cd /var/www/omsaas
+<span class="cp">$</span> docker compose -f docker-compose.prod.yml up -d
+<span class="cp">$</span> docker compose -f docker-compose.prod.yml ps   <span class="cm"># all should be healthy</span></pre>
+      </div>
+    </div>
+
+    <!-- Step 9 -->
+    <div class="step" id="s9">
+      <div class="step-num">09</div>
+      <div class="step-header">
+        <div class="step-title">Create MinIO bucket and set public download policy</div>
+        <span class="step-tag tag-infra">MinIO</span>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># Install mc (MinIO client) inside the container and create the bucket</span>
+<span class="cp">$</span> docker exec -it omsaas-minio sh -c "\
+    mc alias set local http://localhost:9000 omsaas_prod CHANGE_ME && \
+    mc mb local/omsaas-prod && \
+    mc anonymous set download local/omsaas-prod"</pre>
+      </div>
+      <div class="callout info">
+        <span class="ci">ℹ</span>
+        <span class="ct">The MinIO console is at <strong>http://YOUR_IP:9001</strong> temporarily. After Nginx is set up, access it at <strong>https://minio.yourdomain.com</strong>. Log in with <code>omsaas_prod</code> / your secret key.</span>
+      </div>
+    </div>
+
+    <!-- PHASE 4 -->
+    <div class="phase"><div class="phase-dot"></div>Build &amp; run</div>
+
+    <!-- Step 10 -->
+    <div class="step" id="s10">
+      <div class="step-num">10</div>
+      <div class="step-header">
+        <div class="step-title">Install dependencies and build all apps</div>
+        <span class="step-tag tag-code">Build</span>
+      </div>
+      <div class="step-body">
+        <p>This runs Turborepo's build pipeline across API, Admin, and Storefront. First run takes ~5–10 min depending on server speed.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> cd /var/www/omsaas
+
+<span class="cm"># Install all workspace deps (frozen lockfile for reproducibility)</span>
+<span class="cp">$</span> pnpm install --frozen-lockfile
+
+<span class="cm"># Generate Prisma client</span>
+<span class="cp">$</span> pnpm db:generate
+
+<span class="cm"># Build all apps (API → packages → admin → storefront)</span>
+<span class="cp">$</span> pnpm build</pre>
+      </div>
+    </div>
+
+    <!-- Step 11 -->
+    <div class="step" id="s11">
+      <div class="step-num">11</div>
+      <div class="step-header">
+        <div class="step-title">Run database migrations</div>
+        <span class="step-tag tag-infra">Database</span>
+      </div>
+      <div class="step-body">
+        <p>Apply all Prisma migrations against the production Postgres. Use <code>migrate deploy</code> (not <code>migrate dev</code>) — this applies forward-only migrations without generating new ones.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> cd /var/www/html/omsas.iitpl.com/omsaas
+<span class="cp">$</span> npx dotenv -e .env -- pnpm --filter @omsaas/api exec prisma migrate deploy</pre>
+      </div>
+      <div class="callout ok">
+        <span class="ci">✓</span>
+        <span class="ct">You should see <strong>Applied X migration(s)</strong>. The output lists each migration file that ran. RLS policies are included in the migration SQL.</span>
+      </div>
+    </div>
+
+    <!-- Step 12 -->
+    <div class="step" id="s12">
+      <div class="step-num">12</div>
+      <div class="step-header">
+        <div class="step-title">Start all apps with PM2</div>
+        <span class="step-tag tag-code">PM2</span>
+      </div>
+      <div class="step-body">
+        <p>Create an ecosystem file at the project root so PM2 manages all three processes:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">ecosystem.config.cjs<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">module</span>.exports = {
+  <span class="cn">apps</span>: [
+    {
+      <span class="cn">name</span>:   <span class="cv">'omsaas-api'</span>,
+      <span class="cn">cwd</span>:    <span class="cv">'/var/www/omsaas/apps/api'</span>,
+      <span class="cn">script</span>: <span class="cv">'dist/main.js'</span>,
+      <span class="cn">env</span>:    { <span class="cn">NODE_ENV</span>: <span class="cv">'production'</span> },
+      <span class="cn">max_restarts</span>: <span class="cn">10</span>,
+      <span class="cn">restart_delay</span>: <span class="cn">3000</span>,
+    },
+    {
+      <span class="cn">name</span>:   <span class="cv">'omsaas-admin'</span>,
+      <span class="cn">cwd</span>:    <span class="cv">'/var/www/omsaas/apps/admin'</span>,
+      <span class="cn">script</span>: <span class="cv">'node_modules/.bin/next'</span>,
+      <span class="cn">args</span>:   <span class="cv">'start -p 3000'</span>,
+      <span class="cn">env</span>:    { <span class="cn">NODE_ENV</span>: <span class="cv">'production'</span>, <span class="cn">PORT</span>: <span class="cv">'3000'</span> },
+    },
+    {
+      <span class="cn">name</span>:   <span class="cv">'omsaas-storefront'</span>,
+      <span class="cn">cwd</span>:    <span class="cv">'/var/www/omsaas/apps/storefront'</span>,
+      <span class="cn">script</span>: <span class="cv">'node_modules/.bin/next'</span>,
+      <span class="cn">args</span>:   <span class="cv">'start -p 3001'</span>,
+      <span class="cn">env</span>:    { <span class="cn">NODE_ENV</span>: <span class="cv">'production'</span>, <span class="cn">PORT</span>: <span class="cv">'3001'</span> },
+    },
+  ],
+};</pre>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> cd /var/www/omsaas
+<span class="cp">$</span> pm2 start ecosystem.config.cjs
+<span class="cp">$</span> pm2 status    <span class="cm"># all three should show 'online'</span>
+<span class="cp">$</span> pm2 logs      <span class="cm"># watch live output to catch any startup errors</span></pre>
+      </div>
+    </div>
+
+    <!-- PHASE 5 -->
+    <div class="phase"><div class="phase-dot"></div>Nginx &amp; SSL</div>
+
+    <!-- Step 13 -->
+    <div class="step" id="s13">
+      <div class="step-num">13</div>
+      <div class="step-header">
+        <div class="step-title">Configure Nginx as reverse proxy</div>
+        <span class="step-tag tag-server">Nginx</span>
+      </div>
+      <div class="step-body">
+        <p>Create one config file per domain (or combine them). Replace <code style="color:var(--amber)">yourdomain.com</code> throughout.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">/etc/nginx/sites-available/omsaas<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># ── API ─────────────────────────────────────────────────────</span>
+<span class="ck">server</span> {
+    <span class="cn">listen</span> <span class="cv">80</span>;
+    <span class="cn">server_name</span> <span class="cv">api.yourdomain.com</span>;
+
+    <span class="cn">client_max_body_size</span> <span class="cv">20M</span>;   <span class="cm"># allow banner / logo uploads</span>
+
+    <span class="cn">location</span> / {
+        <span class="cn">proxy_pass</span>         <span class="cv">http://127.0.0.1:4000</span>;
+        <span class="cn">proxy_http_version</span> <span class="cv">1.1</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Upgrade $http_upgrade</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Connection 'upgrade'</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Host $host</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Real-IP $remote_addr</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Forwarded-For $proxy_add_x_forwarded_for</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Forwarded-Proto $scheme</span>;
+        <span class="cn">proxy_cache_bypass</span> <span class="cv">$http_upgrade</span>;
+    }
+}
+
+<span class="cm"># ── Admin ───────────────────────────────────────────────────</span>
+<span class="ck">server</span> {
+    <span class="cn">listen</span> <span class="cv">80</span>;
+    <span class="cn">server_name</span> <span class="cv">admin.yourdomain.com</span>;
+
+    <span class="cn">location</span> / {
+        <span class="cn">proxy_pass</span>         <span class="cv">http://127.0.0.1:3000</span>;
+        <span class="cn">proxy_http_version</span> <span class="cv">1.1</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Upgrade $http_upgrade</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Connection 'upgrade'</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Host $host</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Real-IP $remote_addr</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Forwarded-Proto $scheme</span>;
+        <span class="cn">proxy_cache_bypass</span> <span class="cv">$http_upgrade</span>;
+    }
+}
+
+<span class="cm"># ── Storefront ──────────────────────────────────────────────</span>
+<span class="ck">server</span> {
+    <span class="cn">listen</span> <span class="cv">80</span>;
+    <span class="cn">server_name</span> <span class="cv">store.yourdomain.com</span>;
+
+    <span class="cn">location</span> / {
+        <span class="cn">proxy_pass</span>         <span class="cv">http://127.0.0.1:3001</span>;
+        <span class="cn">proxy_http_version</span> <span class="cv">1.1</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Upgrade $http_upgrade</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Connection 'upgrade'</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Host $host</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Real-IP $remote_addr</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Forwarded-Proto $scheme</span>;
+        <span class="cn">proxy_cache_bypass</span> <span class="cv">$http_upgrade</span>;
+    }
+}
+
+<span class="cm"># ── MinIO console ───────────────────────────────────────────</span>
+<span class="ck">server</span> {
+    <span class="cn">listen</span> <span class="cv">80</span>;
+    <span class="cn">server_name</span> <span class="cv">minio.yourdomain.com</span>;
+
+    <span class="cn">ignore_invalid_headers</span> <span class="cv">off</span>;
+    <span class="cn">client_max_body_size</span>   <span class="cv">0</span>;
+    <span class="cn">proxy_buffering</span>        <span class="cv">off</span>;
+
+    <span class="cn">location</span> / {
+        <span class="cn">proxy_pass</span>         <span class="cv">http://127.0.0.1:9001</span>;
+        <span class="cn">proxy_http_version</span> <span class="cv">1.1</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">Host $host</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Real-IP $remote_addr</span>;
+        <span class="cn">proxy_set_header</span>   <span class="cv">X-Forwarded-Proto $scheme</span>;
+    }
+}</pre>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> ln -s /etc/nginx/sites-available/omsaas /etc/nginx/sites-enabled/
+<span class="cp">$</span> nginx -t         <span class="cm"># test config — must say 'syntax is ok'</span>
+<span class="cp">$</span> systemctl reload nginx</pre>
+      </div>
+    </div>
+
+    <!-- Step 14 -->
+    <div class="step" id="s14">
+      <div class="step-num">14</div>
+      <div class="step-header">
+        <div class="step-title">Enable HTTPS with Let's Encrypt</div>
+        <span class="step-tag tag-server">SSL</span>
+      </div>
+      <div class="step-body">
+        <p>Certbot automatically edits your Nginx config to add SSL and sets up auto-renewal. Run once per domain (or all at once):</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cp">$</span> certbot --nginx \
+    -d api.yourdomain.com \
+    -d admin.yourdomain.com \
+    -d store.yourdomain.com \
+    -d minio.yourdomain.com \
+    --email <span class="cv">you@yourdomain.com</span> \
+    --agree-tos \
+    --no-eff-email
+
+<span class="cm"># Verify auto-renewal works</span>
+<span class="cp">$</span> certbot renew --dry-run</pre>
+      </div>
+      <div class="callout ok">
+        <span class="ci">✓</span>
+        <span class="ct">After this completes, all four domains are on HTTPS. Certbot adds a cron job to auto-renew certificates every 60 days.</span>
+      </div>
+
+      <div class="step-body" style="margin-top:.75rem">
+        <p>Now update <strong>apps/api/.env</strong> — change <code>S3_ENDPOINT</code> so uploaded images serve over HTTPS:</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">apps/api/.env — update this line<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="ck">S3_ENDPOINT</span>=<span class="cv">https://minio.yourdomain.com</span></pre>
+      </div>
+      <div class="callout warn">
+        <span class="ci">⚠</span>
+        <span class="ct">After changing .env, restart the API: <code>pm2 restart omsaas-api</code></span>
+      </div>
+    </div>
+
+    <!-- Step 15 -->
+    <div class="step" id="s15">
+      <div class="step-num">15</div>
+      <div class="step-header">
+        <div class="step-title">Auto-start PM2 on server reboot</div>
+        <span class="step-tag tag-server">PM2</span>
+      </div>
+      <div class="step-body">
+        <p>Without this, apps stay down after a server restart until you manually run <code>pm2 start</code>.</p>
+      </div>
+      <div class="code-wrap">
+        <div class="code-label">bash<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><span class="cm"># Generate and install the startup script (run the output command it prints)</span>
+<span class="cp">$</span> pm2 startup
+
+<span class="cm"># Save current process list so it's restored on boot</span>
+<span class="cp">$</span> pm2 save
+
+<span class="cm"># Verify: simulate reboot</span>
+<span class="cp">$</span> pm2 list   <span class="cm"># all three apps online</span></pre>
+      </div>
+    </div>
+
+  </div><!-- /steps -->
+
+  <!-- Done -->
+  <div class="done">
+    <h2>🎉 Deployment complete</h2>
+    <p>All services are running. Your platform is live at:</p>
+    <div class="services">
+      <div class="svc-pill">API → <span>api.yourdomain.com</span></div>
+      <div class="svc-pill">Admin → <span>admin.yourdomain.com</span></div>
+      <div class="svc-pill">Store → <span>store.yourdomain.com</span></div>
+      <div class="svc-pill">MinIO → <span>minio.yourdomain.com</span></div>
+    </div>
+  </div>
+
+  <!-- Quick ref -->
+  <div style="margin-top:3rem; border-top:1px solid var(--border); padding-top:2rem;">
+    <p style="font-size:.7rem; font-weight:600; text-transform:uppercase; letter-spacing:.1em; color:var(--muted); margin-bottom:1rem;">Quick reference — day-to-day commands</p>
+    <div class="no-label">
+      <pre style="border-radius:8px; border:1px solid var(--border);"><span class="cm"># Deploy code update</span>
+<span class="cp">$</span> git pull && pnpm install --frozen-lockfile && pnpm build
+<span class="cp">$</span> npx dotenv -e .env -- pnpm --filter @omsaas/api exec prisma migrate deploy
+<span class="cp">$</span> pm2 restart all
+
+<span class="cm"># View live logs</span>
+<span class="cp">$</span> pm2 logs omsaas-api
+<span class="cp">$</span> pm2 logs omsaas-admin
+
+<span class="cm"># Restart a single app</span>
+<span class="cp">$</span> pm2 restart omsaas-api
+
+<span class="cm"># Check Docker services</span>
+<span class="cp">$</span> docker compose -f docker-compose.prod.yml ps
+
+<span class="cm"># Postgres shell</span>
+<span class="cp">$</span> docker exec -it omsaas-postgres psql -U omsaas -d omsaas</pre>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  function copyCode(btn) {
+    const pre = btn.closest('.code-wrap').querySelector('pre');
+    const text = pre ? pre.innerText : '';
+    navigator.clipboard.writeText(text).then(() => {
+      btn.textContent = 'Copied!';
+      btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1800);
+    });
+  }
+
+  function toggleTheme() {
+    const root = document.documentElement;
+    const current = root.getAttribute('data-theme');
+    const isDark = current === 'dark' || (!current && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+  }
+
+  // Smooth scroll for TOC links
+  document.querySelectorAll('a[href^="#"]').forEach(a => {
+    a.addEventListener('click', e => {
+      e.preventDefault();
+      const el = document.querySelector(a.getAttribute('href'));
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+</script>

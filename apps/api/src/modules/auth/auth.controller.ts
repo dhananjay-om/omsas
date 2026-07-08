@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
@@ -13,7 +13,7 @@ import {
   SignupDto,
   VerifyEmailDto,
 } from './dto/index.js';
-import { Public, JwtAuthGuard } from './jwt-auth.guard.js';
+import { Public } from './jwt-auth.guard.js';
 import { AuthService } from './auth.service.js';
 
 @ApiTags('auth')
@@ -72,7 +72,6 @@ export class AuthController {
     });
   }
 
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @Post('mfa/enroll')
   @HttpCode(HttpStatus.OK)
@@ -81,7 +80,6 @@ export class AuthController {
     return this.auth.mfaEnroll(req.userId!, user.email);
   }
 
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @Post('mfa/verify')
   @HttpCode(HttpStatus.OK)

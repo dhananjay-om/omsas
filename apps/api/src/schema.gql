@@ -1,0 +1,55 @@
+# ------------------------------------------------------
+# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
+# ------------------------------------------------------
+
+type GqlCollection {
+  description: String
+  handle: String!
+  id: ID!
+  name: String!
+}
+
+type GqlOrder {
+  created_at: String!
+  id: ID!
+  order_number: Int!
+  status: String!
+  total_amount: String!
+}
+
+type Product {
+  created_at: String!
+  description: String
+  handle: String!
+  id: ID!
+  name: String!
+  status: String!
+  variants: [ProductVariant!]!
+}
+
+type ProductVariant {
+  id: ID!
+  inventory_quantity: Int!
+  price: String!
+  sku: String
+}
+
+type Query {
+  """Fetch a single collection by ID."""
+  collection(id: ID!, storeId: ID!): GqlCollection
+
+  """List collections for a store."""
+  collections(storeId: ID!): [GqlCollection!]!
+
+  """Fetch a single order by ID."""
+  order(id: ID!, storeId: ID!): GqlOrder
+
+  """List orders for a store."""
+  orders(limit: Int = 25, page: Int = 1, storeId: ID!): [GqlOrder!]!
+
+  """Fetch a single product by ID."""
+  product(id: ID!, storeId: ID!): Product
+
+  """List products for a store."""
+  products(limit: Int = 25, page: Int = 1, storeId: ID!): [Product!]!
+}

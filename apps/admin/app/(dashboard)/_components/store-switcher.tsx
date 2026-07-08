@@ -23,19 +23,21 @@ export function StoreSwitcher() {
   }, []);
 
   if (stores.length === 0) {
-    return <span className="text-xs text-muted-foreground">No stores yet</span>;
+    return <div className="px-2"><span className="text-xs text-gray-500">No stores yet</span></div>;
   }
 
   return (
-    <select
-      value={active}
-      onChange={(e) => setActive(e.target.value)}
-      className="rounded border bg-background px-2 py-1 text-sm"
-      aria-label="Store"
-    >
-      {stores.map((s) => (
-        <option key={s.id} value={s.id}>{s.name}</option>
-      ))}
-    </select>
+    <div className="px-2">
+      <select
+        value={active}
+        onChange={(e) => setActive(e.target.value)}
+        className="w-full rounded border border-gray-700 bg-gray-800 px-2 py-1 text-xs text-gray-200 focus:border-orange-600 focus:outline-none focus:ring-1 focus:ring-orange-600"
+        aria-label="Store"
+      >
+        {stores.map((s) => (
+          <option key={s.id} value={s.id}>{s.name}</option>
+        ))}
+      </select>
+    </div>
   );
 }

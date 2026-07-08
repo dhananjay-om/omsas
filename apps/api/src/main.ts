@@ -10,7 +10,7 @@ import { AppExceptionFilter } from './common/filters/app-exception.filter.js';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response-envelope.interceptor.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.useLogger(app.get(Logger));
 
   app.setGlobalPrefix('api', { exclude: ['health'] });
@@ -27,8 +27,18 @@ async function bootstrap() {
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());
   app.useGlobalFilters(new AppExceptionFilter());
 
+  const allowedOrigins = [
+    process.env.ADMIN_BASE_URL ?? 'http://localhost:3000',
+    process.env.STOREFRONT_BASE_URL ?? 'http://localhost:3001',
+  ];
   app.enableCors({
-    origin: process.env.ADMIN_BASE_URL ?? 'http://localhost:3000',
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`CORS: origin ${origin} not allowed`));
+      }
+    },
     credentials: true,
   });
 

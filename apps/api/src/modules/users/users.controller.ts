@@ -1,11 +1,10 @@
-import { Body, Controller, Get, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
 
 import { AppException } from '../../common/app-exception.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 
 class UpdateMeDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(120) full_name?: string;
@@ -13,7 +12,6 @@ class UpdateMeDto {
 
 @ApiTags('users')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller({ path: 'me', version: '1' })
 export class UsersController {
   constructor(private readonly prisma: PrismaService) {}

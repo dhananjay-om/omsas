@@ -37,52 +37,87 @@ export default function SignupPage() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-5">
-      <h1 className="text-2xl font-semibold">Create your account</h1>
-      {error ? <Alert variant="destructive">{error}</Alert> : null}
-      <div className="space-y-2">
-        <Label htmlFor="full_name">Your name</Label>
-        <Input id="full_name" required value={form.full_name} onChange={(e) => update('full_name', e.target.value)} />
+    <div className="flex min-h-screen">
+      {/* Left panel — brand */}
+      <div className="hidden w-[420px] shrink-0 flex-col justify-between bg-gradient-to-b from-orange-600 to-orange-800 p-10 lg:flex">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 text-sm font-black text-white">
+            O
+          </div>
+          <span className="text-base font-bold text-white">OMS SaaS</span>
+        </div>
+        <div>
+          <p className="text-3xl font-bold leading-snug text-white">
+            Start selling<br />in minutes.
+          </p>
+          <p className="mt-3 text-sm text-orange-200">
+            7-day free trial. No credit card required.
+          </p>
+        </div>
+        <p className="text-xs text-orange-300">© 2026 OrangeMantra Technologies</p>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="organization_name">Organization name</Label>
-        <Input
-          id="organization_name"
-          required
-          value={form.organization_name}
-          onChange={(e) => update('organization_name', e.target.value)}
-        />
+
+      {/* Right panel — form */}
+      <div className="flex flex-1 items-center justify-center bg-gray-50 p-6">
+        <div className="w-full max-w-md">
+          <div className="mb-8 flex items-center gap-2 lg:hidden">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-orange-600 text-xs font-black text-white">O</div>
+            <span className="font-bold text-gray-900">OMS SaaS</span>
+          </div>
+
+          <h1 className="text-2xl font-bold text-gray-900">Create your account</h1>
+          <p className="mt-1 text-sm text-gray-500">7-day free trial — no card needed.</p>
+
+          <form onSubmit={onSubmit} className="mt-8 space-y-5">
+            {error ? <Alert variant="destructive">{error}</Alert> : null}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="full_name">Your name</Label>
+                <Input id="full_name" required value={form.full_name} onChange={(e) => update('full_name', e.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="organization_name">Company</Label>
+                <Input
+                  id="organization_name"
+                  required
+                  value={form.organization_name}
+                  onChange={(e) => update('organization_name', e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Work email</Label>
+              <Input
+                id="email"
+                type="email"
+                autoComplete="email"
+                required
+                value={form.email}
+                onChange={(e) => update('email', e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password <span className="text-gray-400 font-normal">(min 10 chars)</span></Label>
+              <Input
+                id="password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={10}
+                value={form.password}
+                onChange={(e) => update('password', e.target.value)}
+              />
+            </div>
+            <Button type="submit" className="w-full bg-orange-600 hover:bg-orange-700" disabled={loading}>
+              {loading ? 'Creating account…' : 'Create account — free for 7 days'}
+            </Button>
+            <p className="text-center text-sm text-gray-500">
+              Already have an account?{' '}
+              <Link href="/login" className="text-orange-600 hover:underline">Sign in</Link>
+            </p>
+          </form>
+        </div>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="email">Email</Label>
-        <Input
-          id="email"
-          type="email"
-          autoComplete="email"
-          required
-          value={form.email}
-          onChange={(e) => update('email', e.target.value)}
-        />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="password">Password (min 10 chars)</Label>
-        <Input
-          id="password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={10}
-          value={form.password}
-          onChange={(e) => update('password', e.target.value)}
-        />
-      </div>
-      <Button type="submit" className="w-full" disabled={loading}>
-        {loading ? 'Creating account…' : 'Create account'}
-      </Button>
-      <p className="text-center text-sm text-muted-foreground">
-        Already have an account?{' '}
-        <Link href="/login" className="hover:underline">Sign in</Link>
-      </p>
-    </form>
+    </div>
   );
 }

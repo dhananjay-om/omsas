@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: var(--font-body, Inter), sans-serif;
+  background-color: var(--color-background, #ffffff);
+  color: var(--color-text, #111111);
+  font-size: var(--font-base-size, 16px);
+  /* Prevent horizontal scroll from full-bleed sections */
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading, Inter), sans-serif;
+}
+
+/* Hide scrollbar cross-browser — used by ProductCarousel */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

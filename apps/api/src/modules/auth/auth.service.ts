@@ -64,6 +64,34 @@ export class AuthService {
     const verificationToken = await this.tokens.createEmailVerificationToken(user.id);
     await this.sendVerificationEmail(user.email, verificationToken);
 
+    // Auto-create a trialing subscription on the Starter plan
+    try {
+      const starterPlan = await this.prisma.withTenantContext(null, async (tx) => {
+        return tx.subscriptionPlan.findUnique({ where: { handle: 'starter' } });
+      });
+      if (starterPlan) {
+        const now = new Date();
+        const trialEnd = new Date(now);
+        trialEnd.setDate(trialEnd.getDate() + starterPlan.trial_days);
+        await this.prisma.withTenantContext(tenant.id, async (tx) => {
+          await tx.subscription.create({
+            data: {
+              tenant_id: tenant.id,
+              plan_id: starterPlan.id,
+              status: 'trialing',
+              billing_interval: 'monthly',
+              current_period_start: now,
+              current_period_end: trialEnd,
+              trial_ends_at: trialEnd,
+            },
+          });
+        });
+      }
+    } catch (err) {
+      // Non-fatal: subscription will be created on first billing page visit
+      this.log.warn({ error: err }, 'Failed to create trial subscription');
+    }
+
     const tokens = await this.issueTokens({
       userId: user.id,
       tenantId: tenant.id,

@@ -4,16 +4,6 @@ import { randomUUID } from 'node:crypto';
 
 import { TenantContext } from './tenant-context.js';
 
-declare module 'express-serve-static-core' {
-  interface Request {
-    tenantId?: string | null;
-    userId?: string | null;
-    storeId?: string | null;
-    isSuperAdmin?: boolean;
-    requestId?: string;
-  }
-}
-
 /**
  * Establishes a TenantContext for every request. The values themselves are
  * populated by JwtAuthGuard (user/tenant) and the optional X-Store-Id header.

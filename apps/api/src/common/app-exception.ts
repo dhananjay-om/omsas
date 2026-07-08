@@ -15,6 +15,7 @@ export type AppErrorCode =
   | 'CONFLICT'
   | 'UNPROCESSABLE'
   | 'RATE_LIMITED'
+  | 'PAYMENT_REQUIRED'
   | 'INTERNAL_ERROR';
 
 const STATUS_BY_CODE: Record<AppErrorCode, number> = {
@@ -32,6 +33,7 @@ const STATUS_BY_CODE: Record<AppErrorCode, number> = {
   CONFLICT: HttpStatus.CONFLICT,
   UNPROCESSABLE: HttpStatus.UNPROCESSABLE_ENTITY,
   RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
+  PAYMENT_REQUIRED: 402,
   INTERNAL_ERROR: HttpStatus.INTERNAL_SERVER_ERROR,
 };
 

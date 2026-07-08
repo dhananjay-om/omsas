@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { GqlExecutionContext } from '@nestjs/graphql';
 import type { Request } from 'express';
 
 import { AppException } from '../../common/app-exception.js';
@@ -25,7 +26,10 @@ export class JwtAuthGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    const req = execCtx.switchToHttp().getRequest<Request>();
+    const req =
+      execCtx.getType<string>() === 'graphql'
+        ? GqlExecutionContext.create(execCtx).getContext<{ req: Request }>().req
+        : execCtx.switchToHttp().getRequest<Request>();
     const auth = req.headers.authorization;
     if (!auth?.startsWith('Bearer ')) {
       throw new AppException('AUTH_REQUIRED', 'Missing bearer token');

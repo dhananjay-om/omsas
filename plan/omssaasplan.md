@@ -1840,11 +1840,192 @@ modules/catalog/
   - 99.9% uptime in 30 days post-launch.
   - First 100 paying merchants onboarded without P0 incidents.
 
+## Phase 11 — Theme Marketplace & Storefront
+
+- **Duration:** 8 weeks
+- **Objectives:** Give merchants a gallery of built-in themes they can install, customize, and publish to create their customer-facing storefront — without writing a single line of code.
+- **Dependencies:** Phase 6 (CMS + ThemeSettings), Phase 9 (Headless Storefront API).
+- **Risks:** Storefront ISR cache invalidation complexity → use tag-based revalidation via Next.js `revalidateTag`. Customization iframe preview latency → debounce edits and stream CSS variable updates.
+
+### 11.1 What gets built
+
+#### A. Theme Registry (DB + API)
+
+Two new tables:
+
+**`themes`** — platform-level theme catalog (super-admin managed):
+```
+id, slug (unique, e.g. "minimal"), name, description,
+thumbnail_url, preview_url (live demo link),
+version, config_schema (JSONB — declares all customizable fields + defaults),
+is_default (ships pre-seeded), is_active, created_at, updated_at
+```
+
+**`store_themes`** — per-store theme installations:
+```
+id, store_id, tenant_id, theme_id,
+is_active (only one true per store at a time),
+customizations (JSONB — overrides for config_schema fields),
+installed_at, published_at (when customizations last went live)
+```
+
+RLS on `store_themes` (tenant-scoped). No RLS on `themes` (platform-global, read by all).
+
+#### B. Theme Registry API endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/themes` | List all active themes — public, no auth |
+| GET | `/api/v1/themes/:id` | Theme detail + full `config_schema` |
+| POST | `/api/v1/admin/themes` | Super-admin: create/seed a theme |
+| PATCH | `/api/v1/admin/themes/:id` | Super-admin: update theme metadata |
+
+#### C. Store Theme Management API
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/stores/:id/themes` | List installed themes for store |
+| POST | `/api/v1/stores/:id/themes/:themeId/install` | Install a theme |
+| POST | `/api/v1/stores/:id/themes/:themeId/activate` | Set as active theme |
+| GET | `/api/v1/stores/:id/themes/active` | Active theme + current customizations |
+| PATCH | `/api/v1/stores/:id/themes/active/customize` | Save draft customizations |
+| POST | `/api/v1/stores/:id/themes/active/publish` | Publish draft → live storefront |
+| DELETE | `/api/v1/stores/:id/themes/:themeId` | Uninstall a non-active theme |
+
+The `customize` endpoint saves to `store_themes.customizations` without publishing (draft mode). The `publish` endpoint copies the draft to a `published_customizations` field and stamps `published_at`, which is what the live storefront reads.
+
+#### D. 3 Built-in Default Themes (seeded at migration)
+
+| Slug | Name | Aesthetic | Best for |
+|------|------|-----------|----------|
+| `minimal` | Minimal | White/black, whitespace-heavy, clean sans-serif | Tech, beauty, jewelry |
+| `bold` | Bold | Full-width hero, vibrant accent color, large CTAs | Fashion, lifestyle brands |
+| `classic` | Classic | Traditional grid, sidebar filters, breadcrumbs | General merchandise, multi-category |
+
+Each theme ships with a `config_schema` that declares every customizable setting and its default value:
+
+```json
+{
+  "colors": {
+    "primary":    { "type": "color", "default": "#111111", "label": "Primary" },
+    "accent":     { "type": "color", "default": "#3b82f6", "label": "Accent" },
+    "background": { "type": "color", "default": "#ffffff", "label": "Background" },
+    "text":       { "type": "color", "default": "#111111", "label": "Body text" }
+  },
+  "typography": {
+    "heading_font": { "type": "font",   "default": "Inter",  "label": "Heading font" },
+    "body_font":    { "type": "font",   "default": "Inter",  "label": "Body font" },
+    "base_size":    { "type": "select", "default": "16px",   "options": ["14px","16px","18px"] }
+  },
+  "layout": {
+    "max_width":            { "type": "select", "default": "1280px", "options": ["1024px","1280px","1440px","full"] },
+    "header_style":         { "type": "select", "default": "sticky", "options": ["sticky","static","transparent"] },
+    "product_grid_columns": { "type": "select", "default": "3",      "options": ["2","3","4"] },
+    "show_breadcrumbs":     { "type": "boolean","default": true }
+  },
+  "content": {
+    "hero_title":       { "type": "text", "default": "Welcome to our store" },
+    "hero_subtitle":    { "type": "text", "default": "Discover our latest collection" },
+    "hero_button_text": { "type": "text", "default": "Shop Now" }
+  }
+}
+```
+
+The storefront converts these to CSS custom properties at render time: `--color-primary`, `--font-heading`, etc.
+
+#### E. Storefront App — `apps/storefront/` (new package)
+
+A new Next.js 14 App Router application, port `:3001`.
+
+**Route map:**
+
+| Route | Page | Data source |
+|-------|------|-------------|
+| `/` | Homepage: hero, featured collections, top products | Headless API + active theme |
+| `/products` | Product listing: filter by category/brand, sort | `/storefront/v1/:handle/products` |
+| `/products/[handle]` | PDP: images, title, price, variants, add to cart | `/storefront/v1/:handle/products/:handle` |
+| `/collections/[handle]` | Collection grid | `/storefront/v1/:handle/collections/:handle/products` |
+| `/cart` | Cart drawer/page | Client-side cart state (localStorage + API) |
+| `/checkout` | Address → Shipping → Payment (Stripe Elements) | Orders + Payments API |
+| `/pages/[handle]` | CMS static pages | `/storefront/v1/:handle/pages` |
+| `/blogs` | Blog post listing | `/storefront/v1/:handle/blog-posts` |
+| `/blogs/[handle]` | Blog post detail | CMS API |
+| `/order-confirmation` | Post-checkout thank-you page | Order API |
+
+**Storefront rendering pipeline:**
+1. Resolve store by handle (from URL path prefix or subdomain)
+2. Fetch active theme + published customizations
+3. Generate CSS variables from customizations → inject into `<style>` tag
+4. ISR: product/collection pages revalidate every 60s or on `revalidateTag('catalog')`
+5. Static page content revalidates on publish events from CMS
+
+**Store URL scheme:**
+- Path-based (MVP): `localhost:3001/<store-handle>/` → resolves store from URL segment
+- Subdomain (future): `<store-handle>.yoursaas.com` → resolved at CDN/API Gateway
+
+#### F. Theme Customization Editor (Admin UI)
+
+New page: `/stores/:id/themes`
+
+**Theme Gallery tab:**
+- Grid of theme cards (thumbnail + name + description + "Install" / "Active" badge)
+- Clicking "Install" calls the install endpoint then shows "Activate" button
+- One-click "Activate" sets the theme as active
+
+**Customize tab** (visible once a theme is active):
+- Left panel: categorized settings (Colors / Typography / Layout / Content) rendered from `config_schema`
+  - Color fields → `<input type="color">`
+  - Font fields → select dropdown (Google Fonts list)
+  - Select fields → dropdown
+  - Boolean fields → toggle
+  - Text fields → `<input type="text">`
+- Right panel: `<iframe src="http://localhost:3001/<handle>?preview=true&draft=true">` — live preview
+- "Save Draft" → `PATCH /stores/:id/themes/active/customize`
+- "Publish" → `POST /stores/:id/themes/active/publish` (goes live immediately)
+- Preview refreshes on each Save Draft via `postMessage` to the iframe (injects updated CSS variables without full reload)
+
+#### G. SDK additions
+
+New methods on `OmsaasClient`:
+- `listThemes()` — public theme catalog
+- `listStoreThemes(storeId)` — installed themes
+- `installTheme(storeId, themeId)` — install
+- `activateTheme(storeId, themeId)` — activate
+- `getActiveTheme(storeId)` — active theme + customizations
+- `saveThemeCustomizations(storeId, customizations)` — draft save
+- `publishThemeCustomizations(storeId)` — publish
+
+New types in `@omsaas/shared-types`:
+- `Theme`, `StoreTheme`, `ThemeCustomizations`, `ThemeConfigSchema`
+
+### 11.2 Acceptance Criteria
+
+- Merchant can browse the theme gallery, install and activate a theme in under 3 clicks.
+- Customization editor shows a live preview that reflects color/font changes within 500ms of interaction.
+- "Publish" makes changes visible on the public storefront within 5 seconds.
+- Storefront homepage loads in < 1s (ISR cached, CDN hit).
+- Cart → checkout → Stripe payment → order confirmation works end-to-end in test mode.
+- All 3 built-in themes render correctly across mobile (375px), tablet (768px), and desktop (1280px).
+- Storefront public API endpoints respond in < 200ms (cache warm).
+- Changing a theme does not lose previously saved customizations for the old theme (each `store_theme` row preserves its own `customizations`).
+
+### 11.3 Build order
+
+1. **Migration** — add `themes` and `store_themes` tables + seed 3 default themes
+2. **Themes API module** — registry endpoints (admin) + store theme management endpoints
+3. **Storefront app scaffold** — `apps/storefront/` Next.js 14, base layout, CSS variable system, theme resolver
+4. **Storefront pages** — home → PLP → PDP → collection → cart → checkout → CMS pages → blog
+5. **SDK + shared-types** — new types and methods
+6. **Admin UI — Theme gallery + customization editor**
+7. **Wire everything** — integration test full flow
+
+---
+
 ## Roadmap Gantt
 
 ```mermaid
 gantt
-    title OMS SaaS — 10 Phase Roadmap
+    title OMS SaaS — 11 Phase Roadmap
     dateFormat  YYYY-MM-DD
     section Foundations
     P1 Auth & Foundations           :p1, 2026-01-01, 42d
@@ -1860,7 +2041,201 @@ gantt
     section Scale & Launch
     P9 Scaling & Headless           :p9, after p8, 56d
     P10 Production Release          :p10, after p9, 28d
+    section Storefront
+    P11 Theme Marketplace           :p11, after p10, 56d
+    P12 Cart, Checkout & Orders     :p12, after p11, 35d
 ```
+
+---
+
+## Phase 12 — Customer Cart, Checkout & Order Purchase Flow
+
+- **Duration:** 5 weeks
+- **Objectives:** Complete the end-to-end purchase flow on the public storefront — persistent cart, multi-step checkout with **Cash on Delivery (COD)** and **Stripe card payment**, real guest order creation, inventory management, and a confirmation screen.
+- **Dependencies:** Phase 11 (Storefront app), Phase 5 (Payments), Phase 4 (Orders).
+- **Risks:** Inventory race conditions on checkout → optimistic lock with Prisma transactions. Stripe webhook reliability in dev → use Stripe CLI listener (optional, only needed for card payments).
+
+### 12.1 Payment methods supported
+
+| Method | Flow | Order status after placement |
+|--------|------|------------------------------|
+| **Cash on Delivery (COD)** | Customer places order → order confirmed immediately, payment collected on delivery | `confirmed` |
+| **Card (Stripe)** | Customer enters card via Stripe Elements → PaymentIntent confirmed → order marked paid | `paid` |
+
+COD is the **default and primary** payment method. Stripe card is optional (requires `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` + `STRIPE_SECRET_KEY` in env). If Stripe keys are absent, only COD is offered.
+
+### 12.2 What gets built
+
+#### A. Guest Checkout API endpoint
+
+New **public** endpoint in `StorefrontModule` (no auth required):
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/storefront/v1/:handle/checkout` | Place a guest order (COD or card) |
+| GET  | `/api/storefront/v1/:handle/orders/:id` | Get order status (for confirmation page) |
+
+**Request body:**
+```json
+{
+  "customer": { "name": "Jane Doe", "email": "jane@example.com", "phone": "+91-9876543210" },
+  "shipping_address": {
+    "line1": "123 Main St", "line2": null,
+    "city": "Mumbai", "state": "MH",
+    "postal_code": "400001", "country": "IN"
+  },
+  "line_items": [
+    { "variant_id": "uuid", "quantity": 2 }
+  ],
+  "shipping_rate_id": "uuid",
+  "payment_method": "cod"
+}
+```
+
+`payment_method` is `"cod"` or `"card"`. When `"card"`, the API returns a Stripe `client_secret`; when `"cod"`, it returns `null`.
+
+**Server logic (shared for both payment methods):**
+1. Resolve store by handle + tenant
+2. Validate all `variant_id`s exist and belong to this store
+3. Check `inventory_quantity >= quantity` for each item — throw `422 INSUFFICIENT_INVENTORY` otherwise
+4. Upsert customer by email (find or create within tenant context)
+5. Calculate subtotal, shipping cost, and total amount
+6. **Wrap steps 7–9 in a single Prisma transaction:**
+   - Create `order` row with all fields + appropriate initial status
+   - Create `order_line_items` rows
+   - Decrement `product_variants.inventory_quantity` for each line item
+7. **If COD:** set order `status = confirmed`, `payment_method = cod` → return `{ order_id, order_number }`
+8. **If card:** set order `status = pending_payment`, create Stripe `PaymentIntent` → return `{ order_id, order_number, client_secret }`
+
+#### B. Shipping rates public endpoint
+
+New **public** endpoint:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/storefront/v1/:handle/shipping-rates?country=IN` | List applicable shipping rates |
+
+Returns rates from the store's `shipping_zones` whose `countries` array includes the requested country. If no shipping zones are configured, returns a single default "Standard Shipping — Free" rate.
+
+#### C. Storefront cart page (upgrade)
+
+Current cart page is built but needs upgrades:
+- Product thumbnail image in each row
+- Quantity `+` / `−` controls with live total update
+- Order summary card (subtotal, shipping placeholder, total)
+- "Proceed to Checkout" button
+- "Continue Shopping" link
+- Empty cart state with illustration and CTA
+
+#### D. Storefront checkout page (full implementation)
+
+Three-step checkout replacing the current stub:
+
+**Step 1 — Contact & Shipping address:**
+- Fields: Full name, Email, Phone, Address line 1, Address line 2 (optional), City, State, Postal code, Country (dropdown)
+- Client-side validation (all required fields) before proceeding
+- On "Continue" → fetch shipping rates for the entered country
+
+**Step 2 — Shipping method + Payment method:**
+- Shipping rate radio buttons (name + estimated days + price)
+- Payment method selector:
+  - **"Cash on Delivery"** — always available
+    - Shows: "Pay ₹{total} when your order arrives"
+    - "Place Order" → submit to API with `payment_method: "cod"`
+  - **"Pay by Card"** _(shown only if `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is set)_
+    - Stripe Elements card form loads inline
+    - "Place Order" → submit to API with `payment_method: "card"` → get `client_secret` → `stripe.confirmCardPayment()`
+- Order summary sidebar: items, qty, subtotal, shipping, **total**
+
+**Step 3 — Confirmation:**
+- Fetches order via `GET /storefront/v1/:handle/orders/:order_id`
+- Shows: order number, items ordered, delivery address, payment method, estimated status
+- "Continue Shopping" button
+
+#### E. Order status endpoint
+
+`GET /api/storefront/v1/:handle/orders/:orderId` — public:
+- Returns `{ id, order_number, status, payment_method, line_items, shipping_address, total_amount, created_at }`
+- Security: order ID (UUID) acts as the unguessable token — no additional auth required
+- Only returns orders belonging to the resolved store
+
+#### F. Inventory management
+
+On order creation (inside DB transaction):
+- Decrement `product_variants.inventory_quantity` for each line item
+- On `payment_intent.payment_failed` (card only) → compensating transaction restores inventory + sets `order.status = payment_failed`
+- COD orders never need rollback (merchant handles cancellation manually)
+
+#### G. Stripe webhook handler (card payments only)
+
+Extend `PaymentsModule`:
+
+| Stripe event | Action |
+|---|---|
+| `payment_intent.succeeded` | Set `order.status = paid`, stamp `paid_at` |
+| `payment_intent.payment_failed` | Set `order.status = payment_failed`, restore inventory |
+
+Webhook secret: `STRIPE_WEBHOOK_SECRET` env var. In dev, use `stripe listen --forward-to localhost:4000/api/v1/payments/webhook`.
+
+#### H. COD order management in admin
+
+Extend the existing Orders admin page (`/stores/:id/orders`):
+- Filter by `payment_method` (COD / card)
+- COD orders show status badge: `Confirmed → Processing → Shipped → Delivered`
+- Admin can mark COD order as "Payment Collected" (sets `paid_at`) from the order detail page
+- Action button: "Mark as Shipped" → sets `status = shipped`, prompts for tracking number
+
+#### I. `lib/api.ts` additions (storefront)
+
+```typescript
+storefrontApi.listShippingRates(handle, country)   → ShippingRate[]
+storefrontApi.checkout(handle, body)               → { order_id, order_number, client_secret: string | null }
+storefrontApi.getOrder(handle, orderId)            → StorefrontOrder
+```
+
+### 12.3 Acceptance Criteria
+
+**COD (must-have):**
+- [ ] Customer places a COD order → order created with `status = confirmed`, `payment_method = cod`
+- [ ] COD order appears in merchant's admin Orders list immediately
+- [ ] Merchant can mark a COD order as "Payment Collected" from the order detail page
+- [ ] COD order confirmation page shows order number, items, delivery address, and "Pay on delivery" label
+
+**Cart:**
+- [ ] Customer adds products to cart → cart persists across page refreshes (localStorage + Zustand persist)
+- [ ] Quantity `+`/`−` controls update cart totals in real time
+- [ ] Out-of-stock variants show "Out of stock" on PDP and cannot be added to cart
+
+**Checkout:**
+- [ ] Checkout form validates all required fields client-side before proceeding
+- [ ] Shipping rates load dynamically based on the country entered in the address form
+- [ ] Selecting a shipping rate updates the order total in real time
+- [ ] Guest checkout works without requiring account creation
+- [ ] Duplicate "Place Order" submission is safe (Idempotency-Key header prevents duplicate orders)
+
+**Inventory:**
+- [ ] Inventory is decremented on successful order creation (COD or card)
+- [ ] If any variant has insufficient stock, checkout returns `422` and no order is created
+
+**Card payments (optional / needs Stripe keys):**
+- [ ] Stripe card form accepts test card `4242 4242 4242 4242` and completes payment
+- [ ] Order is created with `status = paid` after successful Stripe payment
+- [ ] Inventory is restored on `payment_intent.payment_failed`
+
+### 12.4 Build order
+
+1. **Shipping rates public endpoint** — `GET /storefront/v1/:handle/shipping-rates?country=`
+2. **Guest checkout endpoint** — `POST /storefront/v1/:handle/checkout`
+   - COD path: validate → create order (`status=confirmed`) → decrement inventory → return `{ order_id, order_number }`
+   - Card path: validate → create order (`status=pending_payment`) → create Stripe PaymentIntent → return `{ order_id, order_number, client_secret }`
+3. **Order status endpoint** — `GET /storefront/v1/:handle/orders/:id`
+4. **Cart page upgrade** — product images, quantity controls, order summary, proceed-to-checkout CTA
+5. **Checkout page** — Step 1 (contact + address) → Step 2 (shipping rate + payment method) → Step 3 (confirmation)
+   - COD: "Place Order" → POST → show confirmation immediately
+   - Card: "Place Order" → POST → confirm Stripe payment → redirect to confirmation
+6. **Order confirmation page** — fetch order, show details + payment method label
+7. **Admin: COD order actions** — "Mark Payment Collected" + "Mark as Shipped" buttons on order detail page
+8. **Stripe webhook handler** _(optional, card only)_ — `payment_intent.succeeded` + `payment_intent.payment_failed`
 
 ---
 
@@ -2165,7 +2540,2370 @@ timeline
 
 ---
 
-## Appendix A — Glossary
+## Phase 13 — Order Management: Invoices, Fulfillment, Tracking & Delivery
+
+- **Duration:** 4 weeks
+- **Objectives:** Transform the basic order list into a full post-purchase operations hub — invoice generation, shipment creation, carrier tracking, delivery status updates, and a customer-facing order tracking page on the storefront.
+- **Dependencies:** Phase 12 (orders exist in DB), Phase 4 (Fulfillment model already in schema).
+- **Risks:** PDF generation can be heavy — run in a BullMQ worker, not in-request. Carrier API credentials are per-tenant secrets — never store in code.
+
+---
+
+### 13.1 Feature Overview
+
+| Feature | Who uses it | Where |
+|---------|-------------|-------|
+| Invoice PDF generation | Merchant | Admin → Order detail |
+| Shipment creation | Merchant | Admin → Order detail → Fulfill |
+| Carrier tracking number entry | Merchant | Admin → Order detail → Shipment |
+| Delivery status management | Merchant | Admin → Order detail |
+| Customer order tracking page | Customer | Storefront → `/track` |
+| Email notifications | Automatic | On fulfillment + delivery |
+| Bulk fulfillment | Merchant | Admin → Orders list |
+
+---
+
+### 13.2 Database changes (new migration)
+
+#### A. `fulfillments` table (already in schema — extend)
+Add columns:
+- `carrier VARCHAR(80)` — e.g. `"delhivery"`, `"bluedart"`, `"dtdc"`, `"custom"`
+- `tracking_number VARCHAR(160)` — carrier AWB / tracking number
+- `tracking_url VARCHAR(500)` — direct tracking link
+- `shipped_at TIMESTAMPTZ` — when shipped
+- `delivered_at TIMESTAMPTZ` — when delivered
+- `estimated_delivery_date DATE` — merchant-entered EDD
+
+#### B. `invoices` table (new)
+```sql
+CREATE TABLE invoices (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id       UUID NOT NULL REFERENCES tenants(id),
+  store_id        UUID NOT NULL REFERENCES stores(id),
+  order_id        UUID NOT NULL REFERENCES orders(id),
+  invoice_number  VARCHAR(80) NOT NULL,
+  issued_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  due_at          TIMESTAMPTZ,
+  pdf_url         VARCHAR(500),        -- S3/MinIO path
+  status          VARCHAR(40) NOT NULL DEFAULT 'draft', -- draft | issued | paid | void
+  notes           TEXT,
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ,
+  UNIQUE(store_id, invoice_number)
+);
+```
+RLS policy: `tenant_id = current_setting('app.tenant_id')`.
+
+#### C. `order_status` enum additions
+Add: `shipped`, `out_for_delivery`, `delivered` (alongside existing `fulfilled`).
+
+---
+
+### 13.3 API endpoints (AdminModule / OrdersModule)
+
+All routes are authenticated and tenant-scoped under `/api/v1/stores/:storeId/orders/:orderId/`.
+
+#### Fulfillment
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `…/orders/:orderId/fulfillments` | Create a new shipment (partial or full) |
+| GET  | `…/orders/:orderId/fulfillments` | List all shipments for an order |
+| PATCH | `…/orders/:orderId/fulfillments/:fId` | Update tracking info, status, delivery date |
+| POST | `…/orders/:orderId/fulfillments/:fId/mark-shipped` | Mark shipment as shipped → sets `shipped_at`, order status → `shipped` |
+| POST | `…/orders/:orderId/fulfillments/:fId/mark-delivered` | Mark delivered → sets `delivered_at`, order status → `delivered` |
+
+**Create fulfillment request body:**
+```json
+{
+  "line_items": [{ "order_line_item_id": "uuid", "quantity": 1 }],
+  "carrier": "delhivery",
+  "tracking_number": "DEL1234567890",
+  "tracking_url": "https://www.delhivery.com/track/DEL1234567890",
+  "notify_customer": true
+}
+```
+
+#### Invoices
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `…/orders/:orderId/invoices` | Generate invoice (creates DB row + queues PDF job) |
+| GET  | `…/orders/:orderId/invoices` | List invoices for the order |
+| GET  | `…/orders/:orderId/invoices/:invId/download` | Stream PDF (from MinIO/S3 or generate on-the-fly) |
+| PATCH | `…/orders/:orderId/invoices/:invId` | Update status (void, mark paid) |
+
+#### Bulk actions (orders list)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/stores/:storeId/orders/bulk-fulfill` | Mark multiple orders as fulfilled with shared tracking |
+
+#### Public tracking (StorefrontModule)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/storefront/v1/:handle/track?email=&order=` | Lookup order by number + email, return tracking info |
+
+---
+
+### 13.4 Admin UI changes
+
+#### A. Order detail page upgrades (`stores/[id]/orders/[orderId]/page.tsx`)
+
+**New sections:**
+
+1. **Fulfillment panel** (below line items)
+   - Shows existing fulfillments (carrier, tracking number, status, items)
+   - "Fulfill Items" button → opens modal:
+     - Checkboxes for unfulfilled line items + quantities
+     - Carrier dropdown (DHL, FedEx, Delhivery, BlueDart, DTDC, Custom)
+     - Tracking number input
+     - Tracking URL input (auto-generated for known carriers)
+     - "Notify customer by email" toggle
+     - Submit → `POST .../fulfillments`
+   - Per fulfillment: "Mark as Shipped" → "Mark as Delivered" action buttons
+
+2. **Invoice panel**
+   - "Generate Invoice" button → `POST .../invoices`
+   - Shows invoice number, date, status badge
+   - "Download PDF" link → streams from API
+   - "Void Invoice" action
+
+3. **Timeline / activity feed**
+   - Chronological list of `order_events` (already in schema)
+   - Events: `order_placed`, `payment_collected`, `fulfillment_created`, `shipment_shipped`, `shipment_delivered`, `invoice_generated`
+
+4. **Delivery status quick-update bar** (for COD orders)
+   - Status progression: `confirmed → shipped → out_for_delivery → delivered`
+   - One-click status buttons based on current state
+
+#### B. Orders list upgrades (`stores/[id]/orders/page.tsx`)
+
+- Add **Fulfillment status** column: `Unfulfilled / Partially Fulfilled / Fulfilled / Delivered`
+- Add **Tracking** column: shows carrier + tracking number when available
+- Bulk select + "Bulk Fulfill" action
+- Filter by fulfillment status
+
+---
+
+### 13.5 Invoice PDF design
+
+Generated server-side using **`@react-pdf/renderer`** (or `puppeteer` for HTML→PDF).
+
+**Invoice contains:**
+- Store logo + name + address
+- Invoice number + issue date + due date
+- Bill-to: customer name, email, shipping address
+- Line items table: product name, SKU, qty, unit price, line total
+- Subtotal, shipping, tax, discount, **Total**
+- Payment method (COD / Card)
+- Payment status
+- Footer: thank you note, store contact, return policy URL
+
+**PDF generation flow:**
+1. `POST .../invoices` → API creates `invoices` row with `status=draft`, enqueues BullMQ job `generate-invoice`
+2. Worker generates PDF → uploads to MinIO at `tenants/{tenantId}/invoices/{invoiceId}.pdf`
+3. Worker updates `invoices.pdf_url` + `status=issued`
+4. `GET .../invoices/:id/download` → API streams from MinIO (signed URL or proxy)
+
+For dev without BullMQ/MinIO running: generate PDF synchronously in-request and return as base64 (fallback mode).
+
+---
+
+### 13.6 Storefront — Order Tracking page
+
+New public page at `/{storeHandle}/track`.
+
+**UI:**
+```
+Track Your Order
+─────────────────────────────
+Order Number   [__________]
+Email          [__________]
+               [Track Order]
+
+─────────────────────────────
+Order #1001  ·  Confirmed
+━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📦 Items:
+  Classinc T-shirt × 1   $299.00
+
+🚚 Shipment:
+  Carrier: Delhivery
+  AWB: DEL1234567890
+  [Track on Delhivery →]
+
+📍 Status timeline:
+  ✓ Order placed       Jul 4, 2026
+  ✓ Payment confirmed  Jul 4, 2026
+  ✓ Shipped            Jul 5, 2026
+  ○ Out for delivery   —
+  ○ Delivered          —
+```
+
+---
+
+### 13.7 Email notifications
+
+Triggered by order events (via BullMQ job `send-order-email`):
+
+| Trigger | Template | Recipient |
+|---------|----------|-----------|
+| Fulfillment created | `order-shipped.hbs` | Customer |
+| Mark as delivered | `order-delivered.hbs` | Customer |
+| Invoice generated | `invoice-ready.hbs` (with PDF attachment) | Customer |
+| COD payment collected | `payment-received.hbs` | Customer |
+
+Use the existing `EmailModule` / MailHog in dev.
+
+---
+
+### 13.8 Carriers supported (Phase 13)
+
+| Carrier | Tracking URL pattern | Auto-generate URL |
+|---------|---------------------|-------------------|
+| Delhivery | `https://www.delhivery.com/track/{awb}` | Yes |
+| BlueDart | `https://www.bluedart.com/tracking?trackid={awb}` | Yes |
+| DTDC | `https://www.dtdc.in/tracking?awb={awb}` | Yes |
+| DHL | `https://www.dhl.com/track?tracking-id={awb}` | Yes |
+| FedEx | `https://www.fedex.com/fedextrack/?trknbr={awb}` | Yes |
+| Custom | Manual URL entry | No |
+
+---
+
+### 13.9 Build order
+
+| Step | What | Who |
+|------|------|-----|
+| 1 | DB migration: extend `fulfillments`, add `invoices`, extend `order_status` enum | Migration agent |
+| 2 | API — Fulfillment endpoints (create, update, mark-shipped, mark-delivered) | API agent A |
+| 3 | API — Invoice endpoints + PDF generation (sync fallback for dev) | API agent B |
+| 4 | API — Public tracking endpoint in StorefrontModule | API agent B |
+| 5 | Admin — Order detail page: fulfillment panel + invoice panel + timeline | Admin agent |
+| 6 | Admin — Orders list: fulfillment status column + bulk fulfill | Admin agent |
+| 7 | Storefront — `/track` page | Storefront agent |
+| 8 | Email — fulfillment + delivery notification templates | Email agent |
+
+---
+
+### 13.10 Success criteria
+
+- [ ] Merchant can create a shipment with carrier + tracking number from the order detail page
+- [ ] "Mark as Shipped" and "Mark as Delivered" buttons update order status correctly
+- [ ] Invoice PDF generates and downloads (even in sync/fallback mode)
+- [ ] Customer can track their order at `/{handle}/track` using order number + email
+- [ ] Fulfillment status column visible in orders list
+- [ ] Order timeline shows all events in chronological order
+- [ ] COD order progression: `confirmed → shipped → out_for_delivery → delivered`
+- [ ] Email sent to customer on shipment creation
+
+---
+
+## Phase 14 — Customer Portal: Accounts, Orders & Tracking
+
+- **Duration:** 4 weeks
+- **Objectives:** Build the complete customer-facing account system on the storefront — registration, login, profile management, saved addresses, order history, order detail view, and live shipment tracking. Also build the merchant-side customer management section in the admin dashboard.
+- **Dependencies:** Phase 12 (checkout creates customer records), Phase 13 (fulfillment + tracking data exists).
+- **Risks:** Customer auth is separate from merchant auth — different JWT claims, different guards. Session persistence on the storefront uses `localStorage` (no SSR hydration issues needed since account pages are client-only).
+
+---
+
+### 14.1 Feature Map
+
+| Surface | Feature | Who |
+|---------|---------|-----|
+| Storefront | Customer registration | Customer |
+| Storefront | Customer login / logout | Customer |
+| Storefront | Forgot password / reset | Customer |
+| Storefront | Account profile (name, phone, email) | Customer |
+| Storefront | Saved addresses (CRUD) | Customer |
+| Storefront | Order history list | Customer |
+| Storefront | Order detail view | Customer |
+| Storefront | Live order tracking (integrated) | Customer |
+| Admin | Customer list with search & filters | Merchant |
+| Admin | Customer detail (profile + orders + addresses) | Merchant |
+| Admin | Create customer manually | Merchant |
+| Admin | Edit customer (notes, tags, marketing consent) | Merchant |
+| Admin | Customer address management | Merchant |
+| Admin | Customer order history inline | Merchant |
+
+---
+
+### 14.2 Database changes (new migration)
+
+#### A. `customer_auth` table (new — customer-facing authentication)
+
+Customer accounts are separate from merchant/staff users. Customers authenticate via their own email + password scoped to a store.
+
+```sql
+CREATE TABLE customer_auth (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id      UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  store_id       UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  customer_id    UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  password_hash  VARCHAR(320) NOT NULL,
+  reset_token    VARCHAR(160),
+  reset_expires  TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ DEFAULT NOW(),
+  updated_at     TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(store_id, customer_id)
+);
+```
+
+RLS: `tenant_id = current_setting('app.tenant_id', TRUE)`.
+
+#### B. `customer_sessions` table (new — refresh token store for customers)
+
+```sql
+CREATE TABLE customer_sessions (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id    UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  store_id     UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  customer_id  UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  token_hash   VARCHAR(320) NOT NULL,
+  expires_at   TIMESTAMPTZ NOT NULL,
+  created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX ON customer_sessions(customer_id);
+CREATE INDEX ON customer_sessions(token_hash);
+```
+
+#### C. Extend `customers` table
+
+Add: `email_verified_at TIMESTAMPTZ NULL`.
+
+---
+
+### 14.3 API — Customer Auth endpoints (StorefrontModule, all `@Public()` except where noted)
+
+New route prefix: `/api/storefront/v1/:handle/account/`
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `.../account/register` | Public | Register a new customer account |
+| POST | `.../account/login` | Public | Login → returns JWT + refresh token |
+| POST | `.../account/logout` | Customer JWT | Invalidate session |
+| POST | `.../account/forgot-password` | Public | Send reset email |
+| POST | `.../account/reset-password` | Public | Reset password with token |
+| GET  | `.../account/me` | Customer JWT | Get current customer profile |
+| PATCH | `.../account/me` | Customer JWT | Update profile (name, phone, marketing) |
+| GET  | `.../account/me/orders` | Customer JWT | List customer's orders (paginated) |
+| GET  | `.../account/me/orders/:orderId` | Customer JWT | Order detail + fulfillment tracking |
+| GET  | `.../account/me/addresses` | Customer JWT | List saved addresses |
+| POST | `.../account/me/addresses` | Customer JWT | Add address |
+| PATCH | `.../account/me/addresses/:id` | Customer JWT | Update address |
+| DELETE | `.../account/me/addresses/:id` | Customer JWT | Delete address |
+| POST | `.../account/me/addresses/:id/set-default` | Customer JWT | Set default address |
+
+**Customer JWT claims:**
+```json
+{
+  "sub": "<customer_id>",
+  "tid": "<tenant_id>",
+  "sid": "<store_id>",
+  "type": "customer",
+  "exp": ...
+}
+```
+
+Separate `CustomerJwtGuard` — reads `X-Customer-Token` header or `Authorization: Bearer` — validates `type === 'customer'` in payload.
+
+**Register request:**
+```json
+{
+  "first_name": "Jane",
+  "last_name": "Doe",
+  "email": "jane@example.com",
+  "password": "StrongPass@123",
+  "accepts_marketing": false
+}
+```
+
+**Login response:**
+```json
+{
+  "access_token": "...",
+  "customer": {
+    "id": "...",
+    "email": "jane@example.com",
+    "first_name": "Jane",
+    "last_name": "Doe"
+  }
+}
+```
+
+Password hashing: Argon2id (same `PasswordService` as merchant auth).
+
+---
+
+### 14.4 Admin API — Customer management (CustomersModule, authenticated)
+
+The `CustomersModule` already exists at `apps/api/src/modules/customers/`. Extend it with:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/stores/:storeId/customers` | List customers (search, filter, paginate) |
+| POST | `/api/v1/stores/:storeId/customers` | Create customer manually |
+| GET | `/api/v1/stores/:storeId/customers/:id` | Customer detail + addresses + order count |
+| PATCH | `/api/v1/stores/:storeId/customers/:id` | Update notes, tags, marketing consent |
+| DELETE | `/api/v1/stores/:storeId/customers/:id` | Soft-delete customer |
+| GET | `/api/v1/stores/:storeId/customers/:id/orders` | Customer order history |
+| GET | `/api/v1/stores/:storeId/customers/:id/addresses` | Customer addresses |
+| POST | `/api/v1/stores/:storeId/customers/:id/addresses` | Add address |
+| PATCH | `/api/v1/stores/:storeId/customers/:id/addresses/:addrId` | Update address |
+| DELETE | `/api/v1/stores/:storeId/customers/:id/addresses/:addrId` | Delete address |
+
+**List customers query params:** `?search=jane&limit=25&cursor=...&tag=vip&accepts_marketing=true`
+
+---
+
+### 14.5 Storefront pages (customer-facing)
+
+All under `apps/storefront/app/[storeHandle]/account/`.
+
+#### Route structure
+
+```
+[storeHandle]/account/
+  login/          → Login page
+  register/       → Registration page
+  forgot-password/ → Forgot password form
+  reset-password/ → Reset password (reads ?token= from URL)
+  page.tsx        → Account home (redirects to /account/profile)
+  profile/        → Profile & password change
+  addresses/      → Address list
+  addresses/new/  → Add new address form
+  orders/         → Order history list
+  orders/[id]/    → Order detail + tracking timeline
+```
+
+#### A. `/account/login`
+
+- Email + password form
+- On success: store `customer_access_token` in `localStorage`, redirect to `/account/orders`
+- "Don't have an account? Register" link
+- "Forgot password?" link
+
+#### B. `/account/register`
+
+- First name, last name, email, password, confirm password
+- Marketing opt-in checkbox
+- On success: auto-login → redirect to `/account/orders`
+- "Already have an account? Sign in" link
+
+#### C. `/account/profile`
+
+- Shows current name, email, phone
+- Editable form → PATCH `/account/me`
+- Password change section: current password + new password
+
+#### D. `/account/addresses`
+
+- List of saved addresses with default badge
+- "Add new address" button → inline form or `/addresses/new`
+- Per address: Edit | Delete | "Set as Default"
+
+#### E. `/account/orders` (Order History)
+
+Table/list of all customer orders:
+
+| Column | Value |
+|--------|-------|
+| Order # | #1001 |
+| Date | Jul 4, 2026 |
+| Status | Confirmed / Shipped / Delivered |
+| Items | 2 items |
+| Total | ₹598.00 |
+| Action | View →  |
+
+#### F. `/account/orders/[id]` (Order Detail + Tracking)
+
+Full order detail page combining:
+- Order header (number, date, status badge)
+- Items ordered (product, variant, qty, price)
+- Shipping address
+- Payment method (COD / Card)
+- **Fulfillment tracking section** (same data as the storefront `/track` page but embedded):
+  - Carrier name + AWB + tracking link
+  - Shipped / estimated delivery / delivered dates
+  - 5-step status timeline (Order Placed → Payment Confirmed → Shipped → Out for Delivery → Delivered)
+
+#### G. Account layout + nav
+
+Shared `layout.tsx` for all `/account/*` routes:
+- Left sidebar nav: Orders | Profile | Addresses | Sign out
+- Redirects to `/account/login` if no `customer_access_token` in localStorage
+- Shows customer name in header
+
+---
+
+### 14.6 Admin UI pages (merchant-side)
+
+#### A. Customers list page — `stores/[id]/customers/page.tsx`
+
+- Search bar (by name or email)
+- Table: Name | Email | Orders | Total Spent | Joined | Actions
+- "New Customer" button → opens create modal
+- Pagination
+
+#### B. Customer detail page — `stores/[id]/customers/[customerId]/page.tsx`
+
+Sections:
+1. **Profile** — name, email, phone, marketing consent, tags, notes. Edit button.
+2. **Addresses** — list with add/edit/delete/set-default controls.
+3. **Order History** — compact table of customer's orders, each linking to the order detail page.
+4. **Stats** — Total orders, Total spent, Customer since date.
+
+#### C. Create customer modal / form
+
+Fields: First name, Last name, Email, Phone (optional), Marketing consent checkbox.
+
+---
+
+### 14.7 SDK additions (`packages/sdk/src/client.ts`)
+
+```typescript
+// Customers (admin)
+listCustomers(storeId, params?: { search?, limit?, cursor? })
+createCustomer(storeId, body)
+getCustomer(storeId, customerId)
+updateCustomer(storeId, customerId, body)
+deleteCustomer(storeId, customerId)
+listCustomerOrders(storeId, customerId)
+listCustomerAddresses(storeId, customerId)
+createCustomerAddress(storeId, customerId, body)
+updateCustomerAddress(storeId, customerId, addressId, body)
+deleteCustomerAddress(storeId, customerId, addressId)
+```
+
+Storefront customer auth calls go through `storefrontApi` in `apps/storefront/lib/api.ts`:
+```typescript
+// Customer account (storefront)
+storefrontApi.customerRegister(handle, body)
+storefrontApi.customerLogin(handle, body)   → stores token in localStorage
+storefrontApi.customerLogout(handle)
+storefrontApi.getCustomerProfile(handle)
+storefrontApi.updateCustomerProfile(handle, body)
+storefrontApi.getCustomerOrders(handle)
+storefrontApi.getCustomerOrderDetail(handle, orderId)
+storefrontApi.getCustomerAddresses(handle)
+storefrontApi.createCustomerAddress(handle, body)
+storefrontApi.updateCustomerAddress(handle, addressId, body)
+storefrontApi.deleteCustomerAddress(handle, addressId)
+storefrontApi.forgotPassword(handle, email)
+storefrontApi.resetPassword(handle, token, newPassword)
+```
+
+---
+
+### 14.8 Build order
+
+| Step | What | Agent |
+|------|------|-------|
+| 1 | DB migration: `customer_auth`, `customer_sessions`, `email_verified_at` on customers | Migration agent |
+| 2 | API — `CustomerAuthService` + endpoints (register, login, logout, me, orders, addresses) | API agent A |
+| 3 | API — `CustomerJwtGuard` for storefront customer routes | API agent A |
+| 4 | Admin API — Extend `CustomersModule` with full CRUD + address + order history | API agent B |
+| 5 | Admin UI — Customers list page + Customer detail page + Create modal | Admin agent |
+| 6 | Storefront — Account layout + login + register + forgot/reset password | Storefront agent A |
+| 7 | Storefront — Profile + Addresses + Order history + Order detail + tracking | Storefront agent B |
+| 8 | SDK — Add all new admin customer methods | SDK agent (inline with Admin agent) |
+
+---
+
+### 14.9 Success criteria
+
+- [ ] Customer can register at `/{handle}/account/register` with email + password
+- [ ] Customer can login at `/{handle}/account/login` and see their orders
+- [ ] Customer can view order detail with fulfillment tracking timeline
+- [ ] Customer can manage saved addresses
+- [ ] Customer can update their profile (name, phone)
+- [ ] Forgot password flow sends reset email via MailHog (dev)
+- [ ] Merchant can see all customers in admin → Stores → Customers
+- [ ] Merchant can create a customer manually from the admin
+- [ ] Merchant can view customer detail: profile, address book, order history, spend stats
+- [ ] Merchant can edit customer notes, tags, and marketing consent
+- [ ] Customer JWT is distinct from merchant JWT (`type: 'customer'` claim)
+- [ ] Cross-tenant isolation: customer from store A cannot access store B's data
+
+---
+
+## Phase 15 — Smart Checkout: Saved Addresses & Guest Checkout
+
+### Overview
+
+Enhance the checkout experience in two ways:
+1. **Logged-in customers** see a list of their saved addresses to select from (instead of typing everything), plus an "Add new address" toggle that saves to their account.
+2. **Guest customers** (not logged in) can complete checkout by entering their details as a one-time guest — no account required. The order is linked to a guest `Customer` record that can be claimed later.
+
+This phase touches: `apps/storefront` (checkout page), `apps/api` (storefront controller + customer-auth service), and `packages/sdk`.
+
+---
+
+### 15.1 Backend — Saved Address Lookup Endpoint
+
+**File:** `apps/api/src/modules/customer-auth/customer-auth.controller.ts`
+
+Add one new `@Public()` + `@UseGuards(CustomerJwtGuard)` endpoint:
+
+```
+GET /api/storefront/v1/:storeHandle/account/checkout-addresses
+```
+
+Returns the customer's addresses as a flat list (id, label, full address object) — same as `GET /account/addresses` but scoped specifically for checkout autocomplete. No new service method needed; reuse `customerAuthService.listAddresses(tenantId, customerId)`.
+
+**File:** `apps/storefront/lib/api.ts`
+
+Add:
+```typescript
+getCheckoutAddresses(handle: string, token: string): Promise<CustomerAddress[]>
+// GET /api/storefront/v1/:handle/account/checkout-addresses
+```
+
+---
+
+### 15.2 Backend — Guest Checkout Order Creation
+
+The existing `POST /api/storefront/v1/:storeHandle/checkout` already creates a `Customer` record if one doesn't exist (it matches by email). This is already guest-friendly — no changes needed to the API for guest orders. Verify this is true by reading `storefront.service.ts` `placeOrder` method.
+
+If `placeOrder` does NOT already handle guest customers, add:
+- Find-or-create `Customer` by `email + store_id` (no auth required, `withTenantContext(null, ...)`)
+- Create the order linked to the guest customer
+- Do NOT create a `CustomerAuth` record (guest has no password)
+- Set `customer.is_guest = true` (add column if missing) or simply leave `CustomerAuth` absent
+
+---
+
+### 15.3 Storefront — Smart Checkout Step 1
+
+**File:** `apps/storefront/app/[storeHandle]/checkout/page.tsx`
+
+On mount, check localStorage for `customer_access_token_{storeHandle}`:
+- If present → verify token is still valid (try `GET /account/profile`; on 401 remove token and treat as guest)
+- If valid → `isLoggedIn = true`, fetch saved addresses
+
+**New state:**
+```typescript
+const [isLoggedIn, setIsLoggedIn] = useState(false);
+const [savedAddresses, setSavedAddresses] = useState<CustomerAddress[]>([]);
+const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
+const [showNewAddressForm, setShowNewAddressForm] = useState(false);
+const [saveNewAddress, setSaveNewAddress] = useState(false);
+```
+
+**Step 1 UI — Logged-in customer (savedAddresses.length > 0):**
+
+```
+┌─ Shipping Address ──────────────────────────────────┐
+│  ○ 42 Test Street, Delhi 110001, IN  [Default]      │
+│  ○ 99 Work Ave, Mumbai 400001, IN                   │
+│  ○ + Use a different address                        │
+└─────────────────────────────────────────────────────┘
+```
+
+- Radio buttons for each saved address (default pre-selected)
+- Last option "Use a different address" toggles the full address form
+- "Save this address to my account" checkbox (only shown in the "different address" form)
+- When "Save" checked: after successful order, call `POST /account/addresses` with the entered details
+
+**Step 1 UI — Logged-in customer (no saved addresses) or guest:**
+
+Same form as today. Additionally show a "Sign in to use saved addresses" link for guest users (pointing to `/${storeHandle}/account/login`).
+
+**Contact info section (always shown):**
+
+- Full name, email, phone (pre-filled from profile if logged in, editable)
+- Email pre-filled but editable for logged-in users (some may use a different delivery contact)
+
+**Order submission change:**
+
+When a saved address is selected, use its fields to populate the `shipping_address` payload sent to the API — same JSON structure as today.
+
+---
+
+### 15.4 Storefront — Guest Checkout Flow
+
+No new pages needed. The existing checkout already works for guests (email + address fields). The only additions:
+
+1. **"Already have an account? Sign in"** link shown at the top of Step 1 for unauthenticated users, with a note: *"Sign in to use your saved addresses."*
+2. **Post-order confirmation (Step 3):** Add a CTA: *"Create an account to track future orders"* → links to `/${storeHandle}/account/register` with email pre-filled as a query param `?email=...`.
+
+---
+
+### 15.5 Storefront — Save New Address Flow
+
+When a logged-in customer selects "Use a different address" and checks "Save this address to my account":
+
+1. Proceed with checkout as normal (validate → Step 2 → place order)
+2. After `placeOrder` succeeds, call `storefrontApi.createCustomerAddress(handle, token, addressData)` in the background (don't block order confirmation on this)
+3. Show a small toast/note on Step 3: *"Address saved to your account"*
+
+---
+
+### 15.6 Implementation Files
+
+| File | Change |
+|------|--------|
+| `apps/storefront/app/[storeHandle]/checkout/page.tsx` | Main implementation — customer detection, address selector, guest CTA, save-address flow |
+| `apps/storefront/lib/api.ts` | Add `getCheckoutAddresses` method |
+| `apps/api/src/modules/customer-auth/customer-auth.controller.ts` | Add `GET /:storeHandle/account/checkout-addresses` |
+| `apps/api/src/modules/storefront/storefront.service.ts` | Verify/fix guest `placeOrder` creates customer record |
+
+---
+
+### 15.7 Acceptance Criteria
+
+- [ ] Logged-in customer sees their saved addresses as radio buttons on checkout Step 1
+- [ ] Default address is pre-selected
+- [ ] Selecting a saved address autofills all shipping fields for the API call
+- [ ] "Use a different address" shows the full form
+- [ ] "Save to account" checkbox saves address after order placement (background, non-blocking)
+- [ ] Guest customer can complete checkout with just name + email + address (no login required)
+- [ ] Guest Step 3 shows "Create account" CTA with email pre-filled
+- [ ] Logged-in Step 1 shows "Sign in" link only when NOT logged in
+- [ ] Token expiry handled gracefully — expired token treated as guest, not error
+- [ ] Existing guest checkout (no account) continues to work unchanged
+- [ ] No regression: cart, shipping rates, COD/card payment, order confirmation all still work
+
+---
+
+## Phase 16 — Coupons & Discounts
+
+### Overview
+
+Give merchants a full discount engine. Admins create coupons with a type (percentage off or fixed amount off), an application mode (auto-applied at checkout or manually entered by the customer), and an optional scope restriction (entire order, specific products/variants, or specific collections). The storefront checkout supports both a coupon code input box and silent auto-application of eligible automatic discounts.
+
+---
+
+### 16.1 Data Model
+
+#### New Prisma model — `Discount`
+
+```prisma
+model Discount {
+  id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String           @db.Uuid
+  store_id      String           @db.Uuid
+
+  // Identity
+  title         String           @db.VarChar(120)          // internal admin label
+  code          String?          @db.VarChar(60)            // null for automatic discounts
+  description   String?          @db.VarChar(500)
+
+  // Type
+  type          DiscountType                                // percentage | fixed_amount
+  value         Decimal          @db.Decimal(10, 2)        // 10 = 10% or ₹10
+
+  // Application mode
+  application   DiscountApplication                        // automatic | code
+
+  // Scope
+  scope         DiscountScope    @default(order)           // order | products | collections
+  min_order_amount Decimal?      @db.Decimal(10, 2)        // minimum cart subtotal
+
+  // Limits
+  usage_limit   Int?                                       // total uses allowed (null = unlimited)
+  per_customer_limit Int?        @default(1)               // uses per customer
+  usage_count   Int              @default(0)               // current total uses
+
+  // Schedule
+  starts_at     DateTime?        @db.Timestamptz(6)
+  ends_at       DateTime?        @db.Timestamptz(6)
+  is_active     Boolean          @default(true)
+
+  // Timestamps
+  created_at    DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime         @updatedAt @db.Timestamptz(6)
+  deleted_at    DateTime?        @db.Timestamptz(6)
+
+  // Relations
+  tenant        Tenant           @relation(...)
+  store         Store            @relation(...)
+  products      DiscountProduct[]
+  collections   DiscountCollection[]
+  usages        DiscountUsage[]
+
+  @@unique([store_id, code])        // code unique per store (nulls excluded by DB)
+  @@index([tenant_id])
+  @@index([store_id])
+  @@index([store_id, is_active, application])
+  @@map("discounts")
+}
+
+enum DiscountType {
+  percentage
+  fixed_amount
+}
+
+enum DiscountApplication {
+  automatic
+  code
+}
+
+enum DiscountScope {
+  order
+  products
+  collections
+}
+```
+
+#### Junction models
+
+```prisma
+model DiscountProduct {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  discount_id String   @db.Uuid
+  product_id  String   @db.Uuid
+  discount    Discount @relation(fields: [discount_id], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  @@unique([discount_id, product_id])
+  @@index([tenant_id])
+  @@map("discount_products")
+}
+
+model DiscountCollection {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String     @db.Uuid
+  discount_id   String     @db.Uuid
+  collection_id String     @db.Uuid
+  discount      Discount   @relation(fields: [discount_id], references: [id], onDelete: Cascade)
+  collection    Collection @relation(fields: [collection_id], references: [id], onDelete: Cascade)
+  @@unique([discount_id, collection_id])
+  @@index([tenant_id])
+  @@map("discount_collections")
+}
+
+model DiscountUsage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  discount_id String   @db.Uuid
+  order_id    String   @db.Uuid
+  customer_id String?  @db.Uuid
+  amount_saved Decimal @db.Decimal(10, 2)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  discount    Discount @relation(fields: [discount_id], references: [id], onDelete: Cascade)
+  @@index([discount_id])
+  @@index([customer_id])
+  @@index([tenant_id])
+  @@map("discount_usages")
+}
+```
+
+#### Order model extension
+
+Add to `Order`:
+```prisma
+discount_id     String?   @db.Uuid          // which discount was applied
+discount_code   String?   @db.VarChar(60)   // code used (snapshot)
+discount_amount Decimal   @default(0) @db.Decimal(10, 2)  // amount saved
+```
+
+---
+
+### 16.2 Discount Calculation Rules
+
+1. **Scope resolution:**
+   - `order` → discount applies to the entire cart subtotal
+   - `products` → discount applies only to line items whose `product_id` is in `discount_products`
+   - `collections` → discount applies only to line items whose product belongs to a collection in `discount_collections`
+
+2. **Value calculation:**
+   - `percentage`: `eligible_subtotal × (value / 100)`, rounded to 2dp
+   - `fixed_amount`: `min(value, eligible_subtotal)` — never discount more than the eligible amount
+
+3. **Eligibility checks (all must pass):**
+   - `is_active = true`
+   - Current time between `starts_at` and `ends_at` (if set)
+   - `usage_count < usage_limit` (if `usage_limit` set)
+   - Per-customer usage: `DiscountUsage` count for this customer < `per_customer_limit` (if customer logged in)
+   - `cart_subtotal >= min_order_amount` (if set)
+
+4. **Priority:** only one discount applied per order. If multiple automatic discounts are eligible, pick the one that saves the customer the most.
+
+5. **Code discounts:** must also pass all eligibility checks above.
+
+---
+
+### 16.3 API — Admin Discount Management
+
+**Module:** `apps/api/src/modules/discounts/`
+
+**Controller base path:** `POST /api/v1/stores/:storeId/discounts`
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/discounts` | List discounts (filter: `?type=&application=&is_active=&search=`) |
+| POST | `/discounts` | Create discount |
+| GET | `/discounts/:id` | Get discount detail with product/collection counts |
+| PATCH | `/discounts/:id` | Update discount |
+| DELETE | `/discounts/:id` | Soft delete |
+| POST | `/discounts/:id/products` | Add products to scope |
+| DELETE | `/discounts/:id/products/:productId` | Remove product from scope |
+| POST | `/discounts/:id/collections` | Add collections to scope |
+| DELETE | `/discounts/:id/collections/:collectionId` | Remove collection from scope |
+
+**CreateDiscountDto fields:**
+```typescript
+title: string (required)
+code?: string               // required if application === 'code'
+description?: string
+type: 'percentage' | 'fixed_amount' (required)
+value: number (required, > 0; percentage max 100)
+application: 'automatic' | 'code' (required)
+scope?: 'order' | 'products' | 'collections' (default: 'order')
+min_order_amount?: number
+usage_limit?: number
+per_customer_limit?: number (default: 1)
+starts_at?: string (ISO date)
+ends_at?: string (ISO date)
+is_active?: boolean (default: true)
+```
+
+---
+
+### 16.4 API — Storefront Discount Endpoints
+
+**Controller:** extend `StorefrontController`
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/storefront/v1/:storeHandle/discounts/validate` | Validate + preview a coupon code. Body: `{ code, line_items, customer_email? }`. Returns discount details + `amount_saved`. |
+| GET | `/storefront/v1/:storeHandle/discounts/automatic` | Return all active automatic discounts for this store (for the cart to preview savings). |
+
+**Checkout integration:** extend `StorefrontService.placeOrder()`:
+- Accept optional `discount_code?: string` in the checkout body
+- If provided: validate the code, compute `discount_amount`, set on order
+- Also check automatic discounts: find best eligible one if no code provided
+- After order created: increment `discount.usage_count` + create `DiscountUsage` record
+- Store `discount_id`, `discount_code`, `discount_amount` on the order
+
+---
+
+### 16.5 Admin UI
+
+#### Discounts list page — `apps/admin/app/(dashboard)/stores/[id]/discounts/page.tsx`
+
+- Table: Title | Code | Type | Value | Application | Scope | Uses | Status | Actions
+- Filter tabs: All | Active | Expired | Scheduled
+- "New Discount" button → opens create form (same page, collapsible)
+- Per-row: Edit, Deactivate/Activate toggle, Delete (with confirm)
+- Status badge: `Active` (green) | `Scheduled` (blue) | `Expired` (gray) | `Inactive` (red)
+
+#### Create/Edit Discount form (inline or modal)
+
+**Section 1 — Details**
+- Title (text input)
+- Description (optional textarea)
+- Active toggle
+
+**Section 2 — Discount Type**
+```
+[ Percentage off ]  [ Fixed amount off ]   ← radio toggle
+Value: [____] %  or  ₹ [____]
+```
+
+**Section 3 — Application Mode**
+```
+[ Code ]  [ Automatic ]   ← radio toggle
+Code field (shown only when 'code' selected): [____________]  [Generate] button
+```
+"Generate" creates a random alphanumeric code (e.g., `SAVE10-XKJQ`).
+
+**Section 4 — Minimum Requirements**
+- Minimum order amount: `₹ [____]` (optional, 0 = no minimum)
+
+**Section 5 — Usage Limits**
+- Total usage limit: `[____]` (empty = unlimited)
+- Per-customer limit: `[____]` (default 1)
+
+**Section 6 — Active Dates**
+- Start date: `[date picker]` (optional)
+- End date: `[date picker]` (optional)
+
+**Section 7 — Applies To** (shown when scope !== 'order')
+```
+[ Entire order ]  [ Specific products ]  [ Specific collections ]
+```
+
+When "Specific products" selected:
+- Search box → searches store products as user types
+- Shows matching products with "Add" button
+- Selected products listed as removable chips/tags
+
+When "Specific collections" selected:
+- Same pattern — search + add + remove
+
+#### SDK additions (`packages/sdk/src/client.ts`)
+```typescript
+listDiscounts(storeId, params?)
+createDiscount(storeId, body)
+getDiscount(storeId, discountId)
+updateDiscount(storeId, discountId, body)
+deleteDiscount(storeId, discountId)
+addDiscountProducts(storeId, discountId, productIds: string[])
+removeDiscountProduct(storeId, discountId, productId)
+addDiscountCollections(storeId, discountId, collectionIds: string[])
+removeDiscountCollection(storeId, discountId, collectionId)
+```
+
+---
+
+### 16.6 Storefront Checkout — Coupon Code Input
+
+**File:** `apps/storefront/app/[storeHandle]/checkout/page.tsx`
+
+Add to Step 1 (below the address section) or Step 2:
+
+```
+┌─ Discount Code ─────────────────────────────────────────┐
+│  [________________________]  [Apply]                    │
+│  ✓ SAVE10 applied — you save ₹50!          [Remove]     │
+└─────────────────────────────────────────────────────────┘
+```
+
+- Input + "Apply" button calls `storefrontApi.validateDiscount(handle, { code, line_items })`
+- On success: show green banner with discount name + amount saved; store `appliedDiscountCode`
+- "Remove" clears the code
+- `appliedDiscountCode` passed to `storefrontApi.checkout()` body as `discount_code`
+- Order summary shows "Discount" line: `-₹50` in green
+- Auto discounts: on Step 1 load, call `storefrontApi.getAutoDiscounts(handle)` and apply the best eligible one silently (show as "Automatic discount applied" without a remove button)
+
+**`apps/storefront/lib/api.ts` additions:**
+```typescript
+validateDiscount(handle, body: { code: string; line_items: Array<{ variant_id: string; quantity: number }> }): Promise<{ discount_id: string; title: string; amount_saved: string }>
+getAutoDiscounts(handle): Promise<AutoDiscount[]>
+```
+
+---
+
+### 16.7 Implementation Order
+
+1. **DB migration** — add enums + `discounts`, `discount_products`, `discount_collections`, `discount_usages` tables + order columns. RLS on all new tables.
+2. **API — DiscountsModule** — CRUD endpoints + product/collection scoping + validation logic.
+3. **API — Checkout integration** — extend `placeOrder` to accept + apply discount, record usage.
+4. **Storefront API lib** — `validateDiscount`, `getAutoDiscounts`.
+5. **Storefront checkout page** — coupon input UI + order summary line + auto-discount detection.
+6. **Admin UI** — discounts list page + create/edit form with product/collection picker.
+7. **SDK** — all admin discount methods.
+
+---
+
+### 16.8 Acceptance Criteria
+
+- [ ] Admin can create a percentage-off discount with a code
+- [ ] Admin can create a fixed-amount automatic discount
+- [ ] Admin can scope a discount to specific products (add/remove products)
+- [ ] Admin can scope a discount to specific collections (add/remove collections)
+- [ ] Code is unique per store (DB unique constraint enforced)
+- [ ] Discount respects start/end dates (not applicable before/after)
+- [ ] `usage_limit` is enforced — code rejected after limit reached
+- [ ] `per_customer_limit` enforced for logged-in customers (guest = unchecked)
+- [ ] `min_order_amount` enforced — code rejected if cart below minimum
+- [ ] Checkout: applying a code shows discount in order summary
+- [ ] Checkout: placing order records usage + links to order
+- [ ] Automatic discount applied silently at checkout if eligible
+- [ ] Only one discount applied per order (highest saving wins for automatic)
+- [ ] Discount amount stored on order (`discount_amount`, `discount_code`)
+- [ ] Admin list shows current usage count and status
+
+---
+
+## Phase 17 — India GST Tax System
+
+### Overview
+
+A complete Goods and Services Tax (GST) engine built specifically for Indian merchants. Every store declares its GSTIN and origin state. Products carry HSN codes and GST rate slabs. At checkout, the system automatically resolves whether to apply CGST+SGST (intra-state) or IGST (inter-state) based on the merchant's and customer's states. Tax-compliant invoices are generated and a GST summary report lets merchants file returns easily.
+
+---
+
+### 17.1 India GST — Primer
+
+| Concept | Description |
+|---------|-------------|
+| **GSTIN** | 15-digit GST Identification Number. Unique per merchant registration. |
+| **HSN Code** | Harmonized System of Nomenclature. A 4–8 digit code that classifies every product. Determines the applicable GST slab. |
+| **GST Slabs** | 0%, 5%, 12%, 18%, 28%. Each HSN code falls into exactly one slab. |
+| **CGST** | Central GST — collected by the central government. Applied on intra-state sales at half the GST rate. |
+| **SGST** | State GST — collected by the state government. Applied on intra-state sales at half the GST rate. |
+| **IGST** | Integrated GST — collected by the centre and shared with the destination state. Applied on inter-state sales at the full GST rate. |
+| **Intra-state** | Merchant origin state == customer delivery state → CGST + SGST |
+| **Inter-state** | Merchant origin state ≠ customer delivery state → IGST |
+| **Place of Supply** | For physical goods: the state where the goods are delivered. |
+| **B2B Invoice** | Buyer provides GSTIN → invoice shows GSTIN, eligible for input tax credit. |
+| **B2C Invoice** | Buyer has no GSTIN → simplified invoice, no ITC claim. |
+| **Composition Scheme** | Merchants with turnover < ₹1.5 Cr. Pay flat 1–5% tax, cannot collect GST from buyers. |
+| **Reverse Charge (RCM)** | Certain goods/services where the buyer pays the tax. Not applicable to standard ecommerce. |
+| **TCS** | Tax Collected at Source — marketplace (us) deducts 1% TCS from merchant payouts when gross turnover > ₹5 Cr. Phase 17 scope: awareness only; implementation deferred to billing phase. |
+
+---
+
+### 17.2 Data Model
+
+#### New Prisma model — `TaxConfig` (per store)
+
+```prisma
+model TaxConfig {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  store_id          String   @unique @db.Uuid
+
+  // GST registration
+  gstin             String?  @db.VarChar(15)        // 15-char GSTIN (validated format)
+  legal_name        String?  @db.VarChar(200)       // registered business name
+  origin_state_code String   @db.VarChar(2)         // 2-letter Indian state code, e.g. "MH"
+
+  // Mode
+  is_composition    Boolean  @default(false)         // composition scheme merchant
+  composition_rate  Decimal? @db.Decimal(5, 2)      // flat % if composition
+
+  // Display options
+  prices_include_tax Boolean @default(false)         // product prices include GST
+  show_tax_on_storefront Boolean @default(true)      // show tax breakdown to buyers
+
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime @updatedAt @db.Timestamptz(6)
+
+  store             Store    @relation(fields: [store_id], references: [id], onDelete: Cascade)
+  tenant            Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@index([tenant_id])
+  @@map("tax_configs")
+}
+```
+
+#### New model — `TaxRate` (HSN code → GST slab registry)
+
+```prisma
+model TaxRate {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  store_id      String   @db.Uuid
+
+  name          String   @db.VarChar(120)    // e.g. "GST 18% — Electronics"
+  hsn_code      String   @db.VarChar(8)      // 4–8 digit HSN
+  rate          Decimal  @db.Decimal(5, 2)   // total GST % e.g. 18.00
+  // CGST = rate/2, SGST = rate/2, IGST = rate (computed at runtime)
+
+  is_default    Boolean  @default(false)     // store-level default rate
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @updatedAt @db.Timestamptz(6)
+
+  products      Product[] // products using this rate
+  store         Store    @relation(fields: [store_id], references: [id], onDelete: Cascade)
+  tenant        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([store_id, hsn_code])
+  @@index([tenant_id])
+  @@index([store_id])
+  @@map("tax_rates")
+}
+```
+
+#### Schema changes to existing models
+
+**`Product`** — add two columns:
+```prisma
+tax_rate_id   String?  @db.Uuid    // FK → TaxRate
+is_tax_exempt Boolean  @default(false)
+```
+
+**`OrderLineItem`** — add tax snapshot columns:
+```prisma
+tax_rate      Decimal  @default(0) @db.Decimal(5, 2)   // GST % applied
+hsn_code      String?  @db.VarChar(8)
+cgst_amount   Decimal  @default(0) @db.Decimal(12, 2)
+sgst_amount   Decimal  @default(0) @db.Decimal(12, 2)
+igst_amount   Decimal  @default(0) @db.Decimal(12, 2)
+tax_amount    Decimal  @default(0) @db.Decimal(12, 2)  // total tax for this line
+taxable_amount Decimal @default(0) @db.Decimal(12, 2)  // pre-tax price × qty
+```
+
+**`Order`** — add tax type + buyer GST:
+```prisma
+tax_type       String?  @db.VarChar(10)   // 'CGST_SGST' or 'IGST'
+buyer_gstin    String?  @db.VarChar(15)   // B2B: buyer enters their GSTIN
+cgst_total     Decimal  @default(0) @db.Decimal(12, 2)
+sgst_total     Decimal  @default(0) @db.Decimal(12, 2)
+igst_total     Decimal  @default(0) @db.Decimal(12, 2)
+```
+
+**`Store`** — add:
+```prisma
+tax_config     TaxConfig?
+tax_rates      TaxRate[]
+```
+
+#### Reference data — `indian_states` (static, seeded)
+
+A seed file populates 37 Indian state/UT codes:
+
+| code | name |
+|------|------|
+| AN | Andaman and Nicobar Islands |
+| AP | Andhra Pradesh |
+| AR | Arunachal Pradesh |
+| AS | Assam |
+| BR | Bihar |
+| CH | Chandigarh |
+| CG | Chhattisgarh |
+| DH | Dadra and Nagar Haveli and Daman & Diu |
+| DL | Delhi |
+| GA | Goa |
+| GJ | Gujarat |
+| HR | Haryana |
+| HP | Himachal Pradesh |
+| JK | Jammu and Kashmir |
+| JH | Jharkhand |
+| KA | Karnataka |
+| KL | Kerala |
+| LA | Ladakh |
+| LD | Lakshadweep |
+| MP | Madhya Pradesh |
+| MH | Maharashtra |
+| MN | Manipur |
+| ML | Meghalaya |
+| MZ | Mizoram |
+| NL | Nagaland |
+| OD | Odisha |
+| PY | Puducherry |
+| PB | Punjab |
+| RJ | Rajasthan |
+| SK | Sikkim |
+| TN | Tamil Nadu |
+| TS | Telangana |
+| TR | Tripura |
+| UP | Uttar Pradesh |
+| UK | Uttarakhand |
+| WB | West Bengal |
+| ML | Meghalaya |
+
+---
+
+### 17.3 Tax Calculation Engine
+
+**Module:** `apps/api/src/modules/tax/`
+
+#### `TaxEngine` service — core logic
+
+```typescript
+interface TaxLineResult {
+  taxable_amount: number;  // pre-tax price × qty
+  tax_rate: number;        // total GST %
+  hsn_code: string;
+  cgst_rate: number;
+  sgst_rate: number;
+  igst_rate: number;
+  cgst_amount: number;
+  sgst_amount: number;
+  igst_amount: number;
+  tax_amount: number;      // total
+}
+
+interface TaxOrderResult {
+  tax_type: 'CGST_SGST' | 'IGST' | 'EXEMPT';
+  lines: TaxLineResult[];
+  cgst_total: number;
+  sgst_total: number;
+  igst_total: number;
+  tax_total: number;
+}
+```
+
+**Resolution algorithm:**
+
+```
+1. Load store TaxConfig → origin_state_code, is_composition, prices_include_tax
+2. For each line item:
+   a. Load product → tax_rate_id, is_tax_exempt
+   b. If is_tax_exempt OR store.is_composition → tax = 0 for this line
+   c. Load TaxRate → hsn_code, rate
+   d. Fall back to store default TaxRate if product has no rate assigned
+3. Resolve tax_type:
+   a. If customer_state_code == origin_state_code → CGST_SGST
+   b. Else → IGST
+4. For each line:
+   a. If prices_include_tax:
+      taxable_amount = (price × qty) / (1 + rate/100)
+   b. Else:
+      taxable_amount = price × qty
+   c. If CGST_SGST:
+      cgst = round(taxable × rate/2 / 100, 2)
+      sgst = round(taxable × rate/2 / 100, 2)
+      igst = 0
+   d. If IGST:
+      cgst = 0; sgst = 0
+      igst = round(taxable × rate / 100, 2)
+5. Sum all line taxes → order totals
+```
+
+**`TaxEngine.calculate(storeId, tenantId, lineItems, customerStateCode)`** — main method called at checkout.
+
+**`TaxEngine.getDefaultRate(tenantId, storeId)`** — returns the store's default TaxRate (the one with `is_default = true`).
+
+---
+
+### 17.4 API — Tax Configuration
+
+**Module endpoints** under `/api/v1/stores/:storeId/tax/`
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/tax/config` | Get store tax configuration |
+| PUT | `/tax/config` | Create or update tax config (upsert) |
+| GET | `/tax/rates` | List tax rates (HSN codes) |
+| POST | `/tax/rates` | Create a tax rate |
+| PATCH | `/tax/rates/:rateId` | Update rate |
+| DELETE | `/tax/rates/:rateId` | Delete rate |
+| GET | `/tax/states` | List all Indian states (static reference) |
+| POST | `/tax/calculate` | Preview tax calculation for a cart (used by storefront) |
+
+**`UpdateTaxConfigDto`:**
+```typescript
+gstin?: string               // validated: 15 chars, format ^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$
+legal_name?: string
+origin_state_code: string    // required, must be valid Indian state code
+is_composition?: boolean
+composition_rate?: number
+prices_include_tax?: boolean
+show_tax_on_storefront?: boolean
+```
+
+**`CreateTaxRateDto`:**
+```typescript
+name: string                 // friendly label
+hsn_code: string             // 4–8 digits
+rate: number                 // 0, 5, 12, 18, or 28
+is_default?: boolean         // only one can be default per store
+```
+
+**GSTIN validation:** regex `^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$`. Extract state code from first two digits (e.g. `27` = Maharashtra).
+
+---
+
+### 17.5 Checkout Integration
+
+**Storefront `placeOrder`** extended:
+
+1. Accept `customer_state_code: string` and `buyer_gstin?: string` in `CheckoutBodyDto`
+2. After resolving line item prices, call `TaxEngine.calculate(storeId, tenantId, lineItems, customerStateCode)`
+3. Write tax breakdown to each `OrderLineItem` (`cgst_amount`, `sgst_amount`, `igst_amount`, `tax_amount`, `taxable_amount`, `hsn_code`, `tax_rate`)
+4. Write order-level tax totals (`cgst_total`, `sgst_total`, `igst_total`, `tax_type`)
+5. Compute `order.tax_amount = tax_total` and add to `order.total`
+
+**Storefront checkout page UI additions:**
+- State selector dropdown (37 Indian states) — required field, determines tax type
+- GSTIN field (optional) — label: "Business GSTIN (for B2B tax invoice)"
+- Tax breakdown in order summary:
+  ```
+  Subtotal (excl. tax):  ₹800.00
+  CGST (9%):              ₹72.00   ← if intra-state
+  SGST (9%):              ₹72.00
+  ─────────────────────────────
+  Total:                 ₹944.00
+  ```
+  OR:
+  ```
+  IGST (18%):            ₹144.00   ← if inter-state
+  ```
+
+---
+
+### 17.6 Tax Invoice
+
+Extend the existing invoice system (Phase 13) to produce GST-compliant invoices.
+
+**Required fields on a GST-compliant invoice:**
+- Invoice number (sequential, e.g. `INV/2026-27/00001`)
+- Invoice date
+- **Supplier details:** legal name, GSTIN, address, state, state code
+- **Buyer details:** name, shipping address, state, state code
+- **Buyer GSTIN** (B2B only)
+- **Line item table:** description, HSN code, qty, unit price, taxable value, GST rate, CGST amt, SGST amt / IGST amt, total
+- **Tax summary table:** HSN-wise tax breakdown
+- **Totals:** taxable value, CGST, SGST/IGST, total invoice value (in words)
+- **IRN / QR code** (future: e-Invoice for turnover > ₹5 Cr — stub for now)
+
+**Invoice number format:** `{prefix}/{FY}/{sequence}` where FY = `2026-27`, sequence = zero-padded 5-digit auto-increment per store.
+
+---
+
+### 17.7 Admin UI
+
+#### Tax Settings page — `apps/admin/app/(dashboard)/stores/[id]/settings/tax/page.tsx`
+
+**Section 1 — GST Registration**
+```
+GSTIN:          [_______________]   e.g. 27AABCU9603R1ZM
+Legal Name:     [_______________]
+Origin State:   [▼ Maharashtra   ]   dropdown of 37 states
+```
+- GSTIN validated in real-time with regex
+- State code auto-filled from GSTIN first two digits when GSTIN is entered
+
+**Section 2 — Tax Preferences**
+```
+[✓] Prices include GST
+[✓] Show tax breakdown on storefront checkout
+[ ] Composition scheme merchant
+    Composition rate: [  ] %
+```
+
+**Section 3 — Tax Rates (HSN Codes)**
+- Table: Name | HSN Code | Rate | Default | Actions
+- "Add Rate" button opens inline form
+- Preset buttons: "Add 5% GST", "Add 12% GST", "Add 18% GST", "Add 28% GST" — pre-fill rate, user enters HSN and name
+- "Set as Default" toggle — only one can be default
+- Validation: HSN must be 4–8 numeric digits; rate must be 0, 5, 12, 18, or 28
+
+**Section 4 — Preview Calculator**
+```
+Test state:     [▼ Delhi (DL)    ]
+Cart value:     [₹ 1000         ]
+Tax rate:       [18%            ]
+─────────────────────────────────
+Tax type:       IGST (inter-state, MH → DL)
+IGST:           ₹180.00
+Total:          ₹1,180.00
+```
+Live calculation — updates on change.
+
+#### Product tax assignment — extend product form
+
+In `stores/[id]/products/[productId]/page.tsx`, add a **Tax** section:
+```
+Tax Rate:   [▼ GST 18% — Electronics (HSN 8471)  ]   ← dropdown of store tax rates
+            [ ] Exempt from GST
+```
+
+#### Order detail — tax breakdown
+
+In `stores/[id]/orders/[orderId]/page.tsx`, extend the order summary:
+```
+Subtotal (taxable):   ₹800.00
+CGST (9%):             ₹72.00
+SGST (9%):             ₹72.00
+─────────────────────────────
+Total:                ₹944.00
+```
+And in the line items table, add HSN Code and Tax columns.
+
+#### GST Report page — `apps/admin/app/(dashboard)/stores/[id]/reports/gst/page.tsx`
+
+- Date range filter (default: current financial quarter)
+- **Summary cards:** Total Taxable Value | Total CGST | Total SGST | Total IGST | Total Tax
+- **GSTR-1 summary table** (outward supplies):
+
+| HSN Code | Description | UQC | Total Qty | Taxable Value | Rate | CGST | SGST | IGST |
+|----------|-------------|-----|-----------|---------------|------|------|------|------|
+| 8471 | Electronics | NOS | 10 | ₹10,000 | 18% | ₹900 | ₹900 | — |
+| 6203 | Apparel | NOS | 25 | ₹12,500 | 12% | — | — | ₹1,500 |
+
+- Export as CSV (for filing in GSTN portal)
+- Filter by: B2B / B2C, intra-state / inter-state, HSN code
+
+---
+
+### 17.8 Storefront Checkout UI
+
+**New fields added to checkout Step 1:**
+
+```
+Delivery State *
+[▼ Select your state...]
+
+Business GSTIN (optional)
+[_______________]
+For B2B tax invoices. Your GSTIN appears on the invoice.
+```
+
+**Live tax preview in order summary sidebar:**
+- Updates when state is selected
+- Shows tax type badge: `CGST + SGST` (intra) or `IGST` (inter)
+
+```
+Subtotal:          ₹800.00
+GST (CGST 9%):      ₹72.00
+GST (SGST 9%):      ₹72.00
+Shipping:            ₹50.00
+─────────────────────────
+Total:             ₹994.00
+```
+
+---
+
+### 17.9 SDK additions
+
+```typescript
+// Tax config
+getTaxConfig(storeId)
+updateTaxConfig(storeId, body)
+listTaxRates(storeId)
+createTaxRate(storeId, body)
+updateTaxRate(storeId, rateId, body)
+deleteTaxRate(storeId, rateId)
+listIndianStates()            // static list endpoint
+previewTaxCalculation(storeId, body: { state_code, line_items })
+// GST report
+getGstReport(storeId, params: { from, to, type? })
+exportGstReport(storeId, params)  // returns CSV blob
+```
+
+---
+
+### 17.10 Implementation Order
+
+1. **DB migration** — Add `tax_configs`, `tax_rates` tables + columns on `products`, `order_line_items`, `orders`.
+2. **`TaxModule`** — `TaxEngine` service + config/rates CRUD API + Indian states reference endpoint.
+3. **Product form** — Add tax rate dropdown + exempt toggle.
+4. **Checkout integration** — State selector, GSTIN field, `TaxEngine.calculate()` in `placeOrder`, tax on order line items.
+5. **Invoice update** — GST-compliant invoice template with HSN table.
+6. **Admin Tax Settings page** — Config form + tax rates table + live preview calculator.
+7. **Order detail** — Tax breakdown in summary + HSN column in line items.
+8. **GST Report page** — GSTR-1 summary + CSV export.
+9. **SDK** — All tax methods.
+10. **Storefront** — State selector + live tax preview in checkout.
+
+---
+
+### 17.11 Acceptance Criteria
+
+- [ ] Merchant can save GSTIN + origin state in Tax Settings
+- [ ] GSTIN format validated (15-char regex)
+- [ ] Merchant can create tax rates with HSN codes and GST slabs (0/5/12/18/28%)
+- [ ] One tax rate can be set as store default
+- [ ] Products can be assigned a specific tax rate or marked exempt
+- [ ] Checkout: state selector shown and required for tax calculation
+- [ ] Intra-state order → CGST + SGST applied (each = rate/2)
+- [ ] Inter-state order → IGST applied (= full rate)
+- [ ] Exempt products → no tax applied
+- [ ] Composition scheme merchants → no tax collected from buyers
+- [ ] `prices_include_tax = true` → tax extracted from price, not added on top
+- [ ] Tax snapshot stored on each `OrderLineItem` (HSN, rate, CGST, SGST, IGST)
+- [ ] Tax totals stored on `Order` (cgst_total, sgst_total, igst_total, tax_type)
+- [ ] Tax invoice shows all GST-required fields including HSN-wise breakdown
+- [ ] GST report shows GSTR-1 compatible summary with CSV export
+- [ ] Order detail in admin shows tax type and component breakdown
+- [ ] Live tax preview calculator in admin Tax Settings page
+
+---
+
+## Phase 18 — Storefront Theme Customization
+
+### Overview
+
+A full no-code theme customization system modelled on StoreHippo's approach. Merchants pick a theme from a built-in library, then use a split-pane customizer to control colors, typography, header/footer settings, per-page section visibility and order, hero banner slides, and custom CSS — all without touching code. Changes are saved as a draft and published in one click to make them live.
+
+The existing `Theme`, `StoreTheme`, and `ThemeSettings` Prisma models from Phase 11 provide the foundation. Phase 18 extends them with banner slides, per-page section config, and a full API + admin UI.
+
+---
+
+### 18.1 Reference UI (from screenshots)
+
+| Screen | Description |
+|--------|-------------|
+| **Themes page** | Shows active "Default Theme" with device preview. Below it a "Theme Library" of installed themes — each has Customize / Preview / ⋮ menu |
+| **Customizer — Widgets tab** | Left panel lists page hierarchy: header, home, ms.slides, ms.banner… Clicking a widget opens its inline settings. Right side = live iframe preview |
+| **Customizer — Settings tab** | Global design controls: Colors, Typography, Header, Home, Footer, Sidebar, Category, Product, More Variables |
+| **Customizer — Options tab** | Per-page layout options: Header, Home, Footer, Product grid item, Register, Product, Checkout, Login, Category, Mobile header, Order history, Collection, Language, Currency |
+| **Widget editor** | Full-screen code editor for a single widget — Template / Controller / CSS / Options tabs (advanced, Phase 18B) |
+
+---
+
+### 18.2 Data Model
+
+#### Extend `StoreTheme` (already in schema)
+
+Add three columns:
+```prisma
+sections_config  Json  @default("{}")   // draft sections per page
+custom_css       String?  @db.Text      // custom CSS overrides (draft)
+published_css    String?  @db.Text      // published CSS
+```
+
+The existing `customizations` column holds draft design settings JSON.
+The existing `published_customizations` column holds the live settings JSON.
+
+#### New table — `theme_banners`
+
+```prisma
+model ThemeBanner {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  store_id         String   @db.Uuid
+  store_theme_id   String   @db.Uuid        // FK → StoreTheme.id
+
+  image_url        String   @db.Text
+  mobile_image_url String?  @db.Text
+  title            String?  @db.VarChar(200)
+  subtitle         String?  @db.VarChar(400)
+  cta_text         String?  @db.VarChar(60)
+  cta_url          String?  @db.VarChar(500)
+  text_position    String   @default("center") @db.VarChar(10)  // left|center|right
+  overlay_opacity  Decimal  @default(0.3) @db.Decimal(3,2)
+  position         Int      @default(0)
+  is_active        Boolean  @default(true)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @updatedAt @db.Timestamptz(6)
+
+  store_theme      StoreTheme @relation(fields: [store_theme_id], references: [id], onDelete: Cascade)
+  store            Store      @relation(fields: [store_id], references: [id], onDelete: Cascade)
+  tenant           Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@index([store_theme_id])
+  @@index([tenant_id])
+  @@map("theme_banners")
+}
+```
+
+#### Built-in themes — `themes` table seed
+
+Three built-in themes seeded at startup (idempotent upsert):
+
+| slug | name | Description |
+|------|------|-------------|
+| `minimal` | Minimal | Clean white layout, Indigo accent, Inter font. Default. |
+| `fashion` | Fashion | Bold dark header, Rose accent, Playfair Display headings |
+| `classic` | Classic | Traditional ecommerce, Blue accent, sidebar nav |
+
+Each theme has a `config_schema` JSON that declares which settings panels are available and their defaults.
+
+---
+
+### 18.3 Settings JSON Schema
+
+`StoreTheme.customizations` (draft) and `published_customizations` (live) share this structure:
+
+```jsonc
+{
+  "colors": {
+    "primary":    "#6366f1",   // buttons, links, highlights
+    "secondary":  "#f43f5e",   // badges, sale labels
+    "accent":     "#8b5cf6",   // hover states
+    "background": "#ffffff",   // page background
+    "surface":    "#f9fafb",   // cards, sidebars
+    "text":       "#111827",   // body text
+    "muted":      "#6b7280",   // labels, metadata
+    "border":     "#e5e7eb"    // dividers, input borders
+  },
+  "typography": {
+    "heading_font":    "Inter",     // Google Font name or "system"
+    "body_font":       "Inter",
+    "base_size":       "16",        // px, no unit
+    "heading_weight":  "700",
+    "body_weight":     "400",
+    "letter_spacing":  "0"          // em
+  },
+  "header": {
+    "show_announcement_bar": true,
+    "announcement_text":     "Free shipping on orders over ₹999",
+    "logo_url":              null,
+    "logo_width":            140,
+    "sticky_header":         true,
+    "show_search":           true,
+    "show_cart_count":       true,
+    "nav_layout":            "horizontal"   // horizontal|vertical|hamburger
+  },
+  "home": {
+    "show_hero_banner":        true,
+    "show_featured_products":  true,
+    "show_collection_grid":    true,
+    "show_newsletter":         true,
+    "featured_product_count":  8,
+    "collection_columns":      3
+  },
+  "product": {
+    "image_layout":    "gallery",    // gallery|single|thumbnails-left
+    "show_breadcrumb": true,
+    "show_sku":        true,
+    "show_brand":      true,
+    "show_related":    true,
+    "related_count":   4,
+    "image_zoom":      true
+  },
+  "category": {
+    "default_layout":       "grid",   // grid|list
+    "items_per_row":        3,        // 2|3|4
+    "show_sidebar_filters": true,
+    "show_sort_bar":        true,
+    "show_product_count":   true
+  },
+  "footer": {
+    "copyright_text":   "© 2026 {store_name}. All rights reserved.",
+    "show_social_links": true,
+    "instagram":  "",
+    "facebook":   "",
+    "twitter":    "",
+    "youtube":    "",
+    "whatsapp":   ""
+  },
+  "checkout": {
+    "show_order_summary":    true,
+    "allow_coupon":          true,
+    "show_trust_badges":     true
+  }
+}
+```
+
+---
+
+### 18.4 Sections (Widgets) JSON Schema
+
+`StoreTheme.sections_config` stores per-page section arrays:
+
+```jsonc
+{
+  "home": [
+    { "id": "hero",       "type": "hero_banner",        "visible": true,  "label": "Hero Banner",         "settings": { "autoplay": true, "interval": 5 } },
+    { "id": "fp",         "type": "featured_products",  "visible": true,  "label": "Featured Products",   "settings": { "title": "Featured Products", "count": 8 } },
+    { "id": "collections","type": "collection_grid",    "visible": true,  "label": "Shop by Category",    "settings": { "title": "Shop by Category", "columns": 3 } },
+    { "id": "img-text",   "type": "image_with_text",    "visible": false, "label": "Image + Text Block",  "settings": { "image_url": "", "heading": "", "body": "", "cta_text": "", "cta_url": "", "image_side": "left" } },
+    { "id": "text",       "type": "text_block",          "visible": false, "label": "Rich Text Block",     "settings": { "content": "", "alignment": "center" } },
+    { "id": "newsletter", "type": "newsletter_signup",  "visible": true,  "label": "Newsletter",          "settings": { "title": "Subscribe & Save", "subtitle": "Get 10% off your first order", "button_text": "Subscribe" } },
+    { "id": "trust",      "type": "trust_badges",       "visible": true,  "label": "Trust Badges",        "settings": { "show_shipping": true, "show_returns": true, "show_secure": true } }
+  ],
+  "product": [
+    { "id": "detail",    "type": "product_detail",    "visible": true, "label": "Product Detail",    "settings": {} },
+    { "id": "tabs",      "type": "product_tabs",      "visible": true, "label": "Description Tabs",  "settings": { "tabs": ["Description","Specifications","Shipping"] } },
+    { "id": "related",   "type": "related_products",  "visible": true, "label": "Related Products",  "settings": { "count": 4, "title": "You May Also Like" } },
+    { "id": "viewed",    "type": "recently_viewed",   "visible": true, "label": "Recently Viewed",   "settings": { "count": 6 } }
+  ],
+  "category": [
+    { "id": "listing",   "type": "product_listing",   "visible": true, "label": "Product Grid",      "settings": {} },
+    { "id": "promo",     "type": "category_banner",   "visible": false,"label": "Category Banner",   "settings": { "image_url": "", "text": "" } }
+  ]
+}
+```
+
+**Available section types:**
+
+| Type | Label | Configurable Settings |
+|------|-------|----------------------|
+| `hero_banner` | Hero Banner | autoplay, interval, height (full/large/medium), slides managed via `theme_banners` table |
+| `featured_products` | Featured Products | title, count (4/8/12), show_price, show_badge |
+| `collection_grid` | Collection Grid | title, columns (2/3/4), show_description |
+| `image_with_text` | Image + Text | image_url, heading, body, cta_text, cta_url, image_side (left/right) |
+| `text_block` | Rich Text Block | content (HTML), alignment (left/center/right) |
+| `newsletter_signup` | Newsletter | title, subtitle, button_text, background_color |
+| `trust_badges` | Trust Badges | show_shipping, show_returns, show_secure, show_cod |
+| `product_detail` | Product Detail | (core, always visible) |
+| `product_tabs` | Description Tabs | tabs array (Description/Specifications/Shipping/Reviews) |
+| `related_products` | Related Products | count, title |
+| `recently_viewed` | Recently Viewed | count |
+| `product_listing` | Product Grid | (core) |
+| `category_banner` | Category Banner | image_url, text, overlay |
+
+---
+
+### 18.5 API Endpoints
+
+All under `/api/v1/stores/:storeId/theme/` (TenantGuard):
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/theme` | Get active StoreTheme + draft settings + sections |
+| `GET` | `/theme/library` | List all themes in library + which are installed |
+| `POST` | `/theme/install` | Body: `{ theme_id }` — install a theme for this store |
+| `POST` | `/theme/:storeThemeId/activate` | Set this as the active theme |
+| `GET` | `/theme/settings` | Get draft customizations JSON |
+| `PUT` | `/theme/settings` | Update (merge) draft customizations |
+| `GET` | `/theme/sections` | Get sections_config JSON |
+| `PUT` | `/theme/sections/:page` | Replace sections array for a page |
+| `POST` | `/theme/publish` | Copy draft → published, emit `theme.published` event |
+| `POST` | `/theme/discard` | Reset draft to published state |
+| `GET` | `/theme/css` | Get custom CSS |
+| `PUT` | `/theme/css` | Update custom CSS |
+| `GET` | `/theme/banners` | List hero banner slides |
+| `POST` | `/theme/banners` | Create slide |
+| `PUT` | `/theme/banners/:id` | Update slide |
+| `PATCH` | `/theme/banners/reorder` | Body: `{ ids: string[] }` — reorder slides |
+| `DELETE` | `/theme/banners/:id` | Delete slide |
+
+**Public storefront endpoint** (no auth):
+```
+GET /api/storefront/v1/:handle/theme-config
+```
+Returns `published_customizations`, `sections_config` (published), `published_css`, theme slug and any public banner data. This is what the storefront reads to apply design tokens.
+
+---
+
+### 18.6 Admin UI — Themes Library Page
+
+**Route:** `apps/admin/app/(dashboard)/stores/[id]/themes/page.tsx`
+
+```
+┌─────────────────────────────────────────────────────┐
+│  Themes                                             │
+│                                                     │
+│  ┌─── Active Theme ─────────────────────────────┐  │
+│  │  MINIMAL                              [Customize] │
+│  │  [device mockup preview of storefront]        │  │
+│  └──────────────────────────────────────────────┘  │
+│                                                     │
+│  ┌─── Theme Library ───────────────────────────┐   │
+│  │  [Fashion card]  [Classic card]  [+ More]   │   │
+│  │  Customize  Preview ⋮            Preview ⋮  │   │
+│  └──────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────┘
+```
+
+Each theme card shows:
+- Thumbnail image
+- Theme name + version
+- "Active" badge (if it is)
+- **Customize** button → navigates to `/stores/:id/customize?theme=:storeThemeId`
+- **Preview** button → opens storefront in new tab with `?preview_theme=:storeThemeId`
+- ⋮ menu → Set as Default / Rename / Remove
+
+---
+
+### 18.7 Admin UI — Customizer Page
+
+**Route:** `apps/admin/app/(dashboard)/stores/[id]/customize/page.tsx`
+
+Full-page layout (no standard dashboard chrome):
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│  ← Back   [Theme: Minimal ▾]   [Widgets | Settings | Options]   [Discard] [Publish ●] │
+├──────────────────────┬─────────────────────────────────────────────┤
+│  LEFT PANEL (280px)  │  PREVIEW PANEL (flex: 1)                    │
+│                      │                                              │
+│  (context depends    │  ┌─── Device Toggle ───────────────┐        │
+│   on active tab)     │  │  [🖥️  Desktop]  [📱 Mobile]      │        │
+│                      │  └─────────────────────────────────┘        │
+│                      │                                              │
+│                      │  <iframe src="/storefront-preview-url"       │
+│                      │    style="width:100%;height:calc(100vh-60px)">│
+│                      │  </iframe>                                   │
+└──────────────────────┴─────────────────────────────────────────────┘
+```
+
+**Publish button** — green dot when there are unpublished changes, gray when in sync.
+
+---
+
+#### 18.7.1 Widgets Tab
+
+Left panel lists pages and their sections:
+
+```
+▼ home
+    ● Hero Banner          [👁] [⬆] [⬇]  ← visible, reorder
+    ● Featured Products    [👁] [⬆] [⬇]
+    ● Collection Grid      [👁] [⬆] [⬇]
+    ○ Image + Text         [👁] [⬆] [⬇]  ← hidden (eye closed)
+    ○ Rich Text Block      [👁] [⬆] [⬇]
+    ● Newsletter           [👁] [⬆] [⬇]
+    ● Trust Badges         [👁] [⬆] [⬇]
+▶ product
+▶ category
+```
+
+Clicking a section row expands **inline section settings** below it:
+
+- `hero_banner` → shows "Manage Slides" button → opens slide manager modal
+- `featured_products` → Title text input + Count select (4/8/12)
+- `collection_grid` → Title + Columns (2/3/4) select
+- `image_with_text` → Image URL + Heading + Body textarea + CTA text/URL + Side toggle
+- `text_block` → Content textarea (plain text) + Alignment radio
+- `newsletter_signup` → Title + Subtitle + Button text
+- `trust_badges` → 4 checkboxes (Shipping / Returns / Secure / COD)
+
+**Move up/down buttons** reorder within the page's sections array.
+
+**Toggle visibility** (eye icon) sets `visible: true/false` without removing the section.
+
+**Slide Manager** (for hero_banner):
+- Table of slides: thumbnail, title, CTA, position, active toggle
+- Add Slide → form: image URL, mobile image URL, title, subtitle, CTA text, CTA URL, text position, overlay %
+- Drag handles to reorder (PATCH `/theme/banners/reorder`)
+- Delete button per slide
+
+---
+
+#### 18.7.2 Settings Tab
+
+Accordion sections, each auto-saves to draft on blur/change:
+
+**Colors** section:
+```
+Primary Color    [████] #6366f1   ← <input type="color"> + hex text input
+Secondary Color  [████] #f43f5e
+Accent Color     [████] #8b5cf6
+Background       [████] #ffffff
+Surface          [████] #f9fafb
+Text             [████] #111827
+Muted            [████] #6b7280
+Border           [████] #e5e7eb
+                         [Reset to theme defaults]
+```
+
+**Typography** section:
+```
+Heading Font   [▼ Inter              ]   ← Select from 10 Google Fonts
+Body Font      [▼ Inter              ]
+Base Size      [16] px
+Heading Weight [▼ 700 — Bold         ]
+```
+
+Available fonts: Inter, Roboto, Poppins, Lato, Montserrat, Playfair Display, Raleway, Open Sans, Nunito, DM Sans
+
+**Header** section:
+```
+Announcement Bar  [✓] Enabled
+Announcement Text [Free shipping on orders over ₹999]
+Logo URL          [https://...]
+Logo Width        [140] px
+Sticky Header     [✓]
+Show Search Bar   [✓]
+Show Cart Count   [✓]
+Navigation Layout [▼ Horizontal]
+```
+
+**Home** / **Product** / **Category** / **Footer** — similar form fields matching the settings JSON schema above.
+
+**Custom CSS** tab (at bottom of Settings):
+```
+/* Add custom CSS overrides */
+[Monospace textarea — 200px tall]
+```
+Saved separately via `PUT /theme/css`.
+
+---
+
+#### 18.7.3 Options Tab
+
+Per-page layout toggles (no inline preview refresh needed — these affect page structure):
+
+| Page | Options |
+|------|---------|
+| **Header** | Logo position (left/center), Show top bar, Navigation style |
+| **Home** | Hero height (full/large/medium), Show countdown timer |
+| **Footer** | Footer column layout (2/3/4 cols), Show back-to-top button |
+| **Product** | Image layout (gallery/single/thumbnails-left), Show breadcrumb, Tab layout |
+| **Category** | Default view (grid/list), Items per row, Sidebar position (left/right/hidden) |
+| **Checkout** | Show order summary sidebar, Allow coupon code, Show trust badges |
+| **Mobile Header** | Show bottom nav bar, Hamburger icon style |
+
+Each option is a toggle, radio group, or select — saves to `customizations` JSON draft.
+
+---
+
+### 18.8 Storefront Integration
+
+The storefront reads theme config at page load via `getStoreConfig()`:
+
+```typescript
+// apps/storefront/lib/theme.ts
+export async function getThemeConfig(handle: string): Promise<ThemeConfig> {
+  const res = await fetch(`${API}/api/storefront/v1/${handle}/theme-config`, {
+    next: { revalidate: 60 },  // ISR: revalidate every 60s
+  });
+  return res.json().then(d => d.data ?? DEFAULT_THEME_CONFIG);
+}
+```
+
+The root `layout.tsx` injects CSS variables into `<head>`:
+
+```tsx
+// CSS vars from theme settings → injected into :root
+const cssVars = buildCssVars(themeConfig.settings.colors, themeConfig.settings.typography);
+// e.g. --color-primary: #6366f1; --color-accent: #8b5cf6; ...
+<style>{`:root { ${cssVars} }`}</style>
+{themeConfig.custom_css && <style>{themeConfig.custom_css}</style>}
+```
+
+The storefront already uses `var(--color-accent)`, `var(--color-text)` etc. throughout — so color changes take effect immediately.
+
+**Font loading:** If a Google Font is selected, inject a `<link>` to fonts.googleapis.com in layout.
+
+**Section rendering:** Home page reads `sections_config.home`, filters `visible: true`, renders in order:
+```tsx
+{sections.home.filter(s => s.visible).map(section => (
+  <SectionRenderer key={section.id} section={section} />
+))}
+```
+
+`SectionRenderer` is a switch on `section.type` → renders the appropriate component.
+
+**Hero banners:** `hero_banner` section fetches `GET /storefront/v1/:handle/theme-config` which includes the banners array in the response.
+
+**Preview mode:** When `?preview_theme=:storeThemeId` is present, storefront loads `customizations` (draft) instead of `published_customizations`. The iframe in the customizer passes this query param.
+
+---
+
+### 18.9 SDK Additions
+
+```typescript
+// Theme library
+getThemeLibrary(storeId)
+installTheme(storeId, body: { theme_id })
+activateTheme(storeId, storeThemeId)
+
+// Customizer
+getThemeCustomizer(storeId)           // settings + sections + css
+updateThemeSettings(storeId, body)    // partial merge
+getThemeSections(storeId)
+updateThemeSections(storeId, page, sections)
+publishTheme(storeId)
+discardThemeChanges(storeId)
+getCustomCss(storeId)
+updateCustomCss(storeId, css)
+
+// Banners
+listThemeBanners(storeId)
+createThemeBanner(storeId, body)
+updateThemeBanner(storeId, bannerId, body)
+reorderThemeBanners(storeId, ids)
+deleteThemeBanner(storeId, bannerId)
+```
+
+---
+
+### 18.10 Implementation Order
+
+1. **DB migration** — Add `sections_config`, `custom_css`, `published_css` to `store_themes`. Add `theme_banners` table with RLS.
+2. **Seed built-in themes** — Prisma seed file: Minimal, Fashion, Classic themes with `config_schema` and `thumbnail_url`.
+3. **ThemeModule API** — All 17 admin endpoints + public `theme-config` storefront endpoint.
+4. **Admin Themes Library page** — `/stores/[id]/themes/` — browse, install, activate.
+5. **Admin Customizer page** — `/stores/[id]/customize/` — Widgets / Settings / Options tabs + iframe preview.
+6. **Slide Manager** — Banner CRUD inside Widgets tab.
+7. **Storefront integration** — `getThemeConfig()`, CSS variable injection, `SectionRenderer`, font loading, preview mode.
+8. **SDK** — All theme methods.
+9. **Nav link** — Add "Themes" to store nav.
+
+---
+
+### 18.11 Acceptance Criteria
+
+- [ ] 3 built-in themes seeded (Minimal, Fashion, Classic)
+- [ ] Merchant can install and activate a theme from the library
+- [ ] Active theme previewed as a device mockup on the themes page
+- [ ] Customizer opens with Widgets / Settings / Options tabs
+- [ ] Changing a color in Settings tab updates the iframe preview
+- [ ] Sections can be shown/hidden and reordered in Widgets tab
+- [ ] Each section type has the correct inline settings form
+- [ ] Hero banner slides can be created, edited, reordered, deleted
+- [ ] Custom CSS field saved and applied to storefront
+- [ ] Publish button pushes draft → published_customizations
+- [ ] Discard button resets draft to published state
+- [ ] Publish button shows green dot indicator when unpublished changes exist
+- [ ] Storefront reads published theme config on load (ISR, 60s revalidation)
+- [ ] CSS variables injected into storefront `<head>` from theme colors
+- [ ] Google Font loaded from settings typography selection
+- [ ] Sections rendered in order from `sections_config.home`, hidden sections skipped
+- [ ] Preview mode (`?preview_theme=...`) loads draft settings in iframe
+- [ ] Desktop / Mobile toggle in customizer resizes the preview iframe
+
+---
+
+## Phase 19 — SaaS Subscription Billing
+
+### Overview
+
+Self-managed subscription billing for the SaaS platform itself (not merchant order payments). Three-tier plan structure with 7-day free trial, automatic suspension on expiry, daily dunning scheduler, and a full billing UI for merchants.
+
+### 19.1 Plans
+
+| Plan | Price/mo | Price/yr | Stores | Products | Trial |
+|------|----------|----------|--------|----------|-------|
+| Starter | ₹999 | ₹9,990 | 1 | 100 | 7 days |
+| Growth | ₹2,499 | ₹24,990 | 3 | 1,000 | 7 days |
+| Pro | ₹5,999 | ₹59,990 | Unlimited | Unlimited | 7 days |
+
+### 19.2 Subscription Lifecycle
+
+```
+Register → [trialing, 7 days] → trial_ends_at passes → [paused] → Subscribe → [active]
+                                                                              → Cancel → [cancelled at period end]
+```
+
+### 19.3 Components Built
+
+| Component | File | Description |
+|-----------|------|-------------|
+| Plan seed migration | `20260706100000_phase19_billing_seed` | INSERT 3 plans ON CONFLICT DO NOTHING |
+| Auto-trial on signup | `auth.service.ts` | After tenant creation, create trialing subscription on Starter plan |
+| Plans endpoint | `GET /api/v1/billing/plans` | Public plans listing (added to BillingController) |
+| Subscribe alias | `POST /api/v1/billing/subscribe` | SDK-compatible alias for `/billing/subscription/subscribe` |
+| Cancel alias | `POST /api/v1/billing/cancel` | SDK-compatible alias for `/billing/subscription/cancel` |
+| Subscription Guard | `subscription.guard.ts` | Checks paused status; auto-pauses expired trials |
+| Dunning Scheduler | `billing.scheduler.ts` | Daily setInterval: auto-pause expired trials, log 2-day warnings |
+| Admin Billing UI | `billing/page.tsx` | Trial countdown, plan cards, invoice table, cancel flow |
+
+### 19.4 Key Design Decisions
+
+- **Self-managed (no Stripe):** Subscriptions created directly in DB. Stripe can be layered on top later by replacing the `subscribe()` service method.
+- **`paused` = suspended:** The `SubscriptionStatus` Prisma enum has `paused` (not `suspended`). When trial expires, status becomes `paused`.
+- **SubscriptionGuard not global:** Billing page must remain accessible to paused accounts (chicken-and-egg). Guard is exported for opt-in use by feature controllers.
+- **`@nestjs/schedule` not used:** Replaced with `setInterval` in `OnApplicationBootstrap` to avoid an extra dependency.
+
+---
+
+## Phase 20 — Admin UI Brand Redesign (OrangeMantra Theme)
+
+### Overview
+
+A full visual overhaul of the admin dashboard to match OrangeMantra's brand identity. Transforms the current minimal gray-toned UI into a professional, branded product using OrangeMantra's signature orange palette, a modern sidebar with icons and grouped navigation, an improved header, and polished component styling throughout.
+
+**Brand reference:** https://www.orangemantra.com — Primary orange + deep dark sidebar.
+
+---
+
+### 20.1 Brand Color System
+
+Extracted from OrangeMantra logo and website:
+
+| Token | Hex | Usage |
+|-------|-----|-------|
+| `brand-orange` | `#E8590C` | Primary actions, active states, CTA buttons |
+| `brand-orange-light` | `#F97316` | Hover states, badges |
+| `brand-orange-pale` | `#FFF7ED` | Subtle backgrounds, active nav bg |
+| `brand-dark` | `#111827` | Sidebar background, main text |
+| `brand-dark-mid` | `#1F2937` | Sidebar hover, card dark bg |
+| `brand-gray` | `#F3F4F6` | Page background |
+| `brand-muted` | `#6B7280` | Muted text, inactive nav labels |
+| `brand-border` | `#E5E7EB` | Card and input borders |
+| `brand-white` | `#FFFFFF` | Content area background |
+
+**Tailwind CSS variable mapping** (`globals.css`):
+
+```css
+:root {
+  --primary: 22 89% 47%;             /* #E8590C orange */
+  --primary-foreground: 0 0% 100%;   /* white on orange */
+  --background: 220 14% 96%;         /* light gray page bg */
+  --card: 0 0% 100%;
+  --accent: 25 100% 97%;             /* #FFF7ED orange pale */
+  --accent-foreground: 22 89% 40%;   /* dark orange text */
+  --ring: 22 89% 47%;
+  --sidebar-bg: 220 13% 9%;          /* #111827 dark */
+  --sidebar-hover: 220 13% 15%;      /* #1F2937 */
+  --sidebar-active-bg: 25 100% 97%;  /* pale orange */
+  --sidebar-active-text: 22 89% 40%;
+  --sidebar-text: 215 20% 65%;       /* muted light gray */
+  --sidebar-text-muted: 215 15% 45%;
+}
+```
+
+---
+
+### 20.2 Layout Architecture
+
+**Before (current):**
+```
+┌─────────────────────────────────────────────┐
+│  header: "OMS SaaS"  StoreSwitcher  [Sign out]│
+├──────────────┬──────────────────────────────┤
+│ aside 224px  │  main content               │
+│ plain links  │                             │
+└──────────────┴──────────────────────────────┘
+```
+
+**After (Phase 20):**
+```
+┌───────┬──────────────────────────────────────┐
+│  side │  topbar: breadcrumb + user + bell    │
+│  bar  ├──────────────────────────────────────┤
+│  256px│  main content area                  │
+│       │  (white card bg, rounded corners)   │
+│  dark │                                     │
+│  bg   │                                     │
+└───────┴──────────────────────────────────────┘
+```
+
+- Sidebar: **256px**, dark background (`#111827`), fixed/sticky
+- Topbar: **64px**, white with bottom border, replaces current header
+- Content: white background with `rounded-xl` cards
+
+---
+
+### 20.3 Sidebar Design
+
+#### Header section (top of sidebar)
+```
+┌─────────────────────────────┐
+│  [🟠 Logo]  OMS SaaS        │  ← logo image + brand name
+│  [Store switcher dropdown]  │  ← tenant/store selector
+└─────────────────────────────┘
+```
+
+Logo: use company logo image or styled text mark with orange dot.
+Store switcher: moved from topbar into sidebar below logo.
+
+#### Navigation groups
+
+```
+WORKSPACE
+  🏠  Dashboard
+  🚀  Onboarding
+
+ACCOUNT
+  💳  Billing
+  👥  Team
+  ⚙️  Settings
+
+─── [Store name] ────────────────  ← divider when inside a store
+COMMERCE
+  📦  Orders
+  📊  Reports
+  👤  Customers
+
+CATALOG
+  🛍️  Products
+  📁  Collections
+
+CONTENT & MARKETING
+  📄  Pages
+  📝  Blog
+  🧭  Menus
+  🏷️  Discounts
+  📣  Campaigns
+
+STORE CONFIG
+  🚢  Shipping
+  🌐  Domains
+  🎨  Themes
+  🔧  Settings
+  📊  Tax Settings
+  📑  GST Report
+  🔗  Webhooks
+```
+
+#### Active state
+- Background: `bg-orange-50` (pale orange)
+- Text: `text-orange-700` (dark orange)
+- Left border: `border-l-2 border-orange-500`
+- Icon: orange tinted
+
+#### Hover state
+- Background: `bg-white/5` (subtle white on dark)
+- Text: `text-white`
+
+#### Collapsed state (future): icons only at 64px
+
+---
+
+### 20.4 Topbar Design
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  [← Breadcrumb: Dashboard / Stores / My Store / Orders] │
+│                            [🔔]  [👤 prog.dky@gmail.com]│
+└─────────────────────────────────────────────────────────┘
+```
+
+- Height: 64px
+- Background: white, `border-b`
+- Left: dynamic breadcrumb based on current path
+- Right: notification bell icon + user email + sign out
+- User avatar: initials circle in orange (`#E8590C`)
+
+---
+
+### 20.5 Component Updates
+
+| Component | Change |
+|-----------|--------|
+| `Button` (primary) | Orange background `#E8590C`, white text, rounded-lg |
+| `Button` (outline) | Orange border + orange text |
+| `Badge` (active/success) | Green-100/green-800 (unchanged) |
+| `Badge` (orange/warning) | Orange-100/orange-800 using brand orange |
+| `Card` | White bg, `rounded-xl`, subtle shadow `shadow-sm` |
+| `Input` | Ring color: brand orange on focus |
+| `Table` | Header row: `bg-gray-50`, hover row: `bg-orange-50/30` |
+| `Alert` (destructive) | Red (unchanged) |
+| `Tabs` | Active tab: orange underline + orange text |
+| Page title | `text-2xl font-bold text-gray-900` |
+| Section header | `text-sm font-semibold uppercase tracking-wider text-gray-500` |
+
+---
+
+### 20.6 Login / Auth Pages
+
+Update the login and signup pages to use the brand:
+- Left panel: dark orange gradient with OrangeMantra logo + tagline
+- Right panel: white with centered form
+- Primary button: brand orange
+- Forgot password link: orange text
+
+---
+
+### 20.7 Dashboard Page Improvements
+
+Improve the main dashboard (`/dashboard`) with:
+- **KPI cards row**: Total Revenue, Active Stores, Orders Today, Customers
+  - Card style: white, `rounded-xl`, shadow, colored icon in orange-tinted circle
+- **Quick actions**: "Create Store", "Add Product", "View Orders" — orange CTA cards
+- **Recent activity feed**: last 5 orders/events in a timeline
+- **Trial banner** (if trialing): orange gradient banner with trial days remaining
+
+---
+
+### 20.8 Storefront-aware Header
+
+When inside a store context, the topbar shows:
+```
+[← Back to Stores]  /  [Store Name] — store-level breadcrumb
+                                     [🌐 View Store ↗]  [🔔]  [👤]
+```
+
+"View Store" button: opens `http://localhost:3001/{storeHandle}` in new tab.
+
+---
+
+### 20.9 Files to Create / Modify
+
+| File | Action | Description |
+|------|--------|-------------|
+| `apps/admin/app/globals.css` | Modify | CSS variables — brand orange palette |
+| `apps/admin/tailwind.config.ts` | Modify | Extend with brand color tokens |
+| `apps/admin/app/(dashboard)/layout.tsx` | Rewrite | Dark sidebar + topbar layout |
+| `apps/admin/app/(dashboard)/_components/nav.tsx` | Rewrite | Icon-based grouped navigation |
+| `apps/admin/app/(dashboard)/_components/sidebar.tsx` | Create | Sidebar shell with logo + nav |
+| `apps/admin/app/(dashboard)/_components/topbar.tsx` | Create | Topbar with breadcrumb + user |
+| `apps/admin/app/(dashboard)/_components/store-switcher.tsx` | Modify | Style for dark sidebar |
+| `apps/admin/app/(dashboard)/dashboard/page.tsx` | Improve | KPI cards + quick actions |
+| `apps/admin/app/(auth)/login/page.tsx` | Improve | Branded two-panel layout |
+
+---
+
+### 20.10 Icon Library
+
+Use `lucide-react` (already installed). Key icons:
+
+```typescript
+import {
+  LayoutDashboard, Rocket, CreditCard, Users, Settings,
+  ShoppingCart, BarChart2, User, Package, FolderOpen,
+  FileText, BookOpen, Navigation, Tag, Megaphone,
+  Truck, Globe, Palette, Wrench, Receipt, FileSpreadsheet,
+  Webhook, ChevronDown, Bell, LogOut, Store, ArrowLeft,
+  ExternalLink, TrendingUp, ShoppingBag, UserCheck,
+} from 'lucide-react';
+```
+
+---
+
+### 20.11 Acceptance Criteria
+
+- [ ] Sidebar is dark (`#111827`) with orange active states
+- [ ] Company logo appears in sidebar header
+- [ ] All nav items have icons and are grouped by section
+- [ ] Primary buttons are brand orange (`#E8590C`)
+- [ ] Dashboard shows KPI cards
+- [ ] Auth pages have branded two-panel layout
+- [ ] Tailwind config extended with `brand-orange` tokens
+- [ ] CSS variables updated for the new palette
+- [ ] No raw `bg-blue-*` or `text-blue-*` in admin (replaced by orange)
+- [ ] Typecheck passes with zero errors
+
+---
+
+### Appendix A — Glossary
 
 | Term | Meaning |
 |------|---------|

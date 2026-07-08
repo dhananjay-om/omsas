@@ -3,11 +3,17 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
-import { browserSdk, clearTokens, readAccessToken } from '@/lib/sdk';
-import { StoreSwitcher } from './_components/store-switcher';
+import { clearTokens, readAccessToken, browserSdk } from '@/lib/sdk';
 
-interface MeUser { id: string; email: string; full_name: string; mfa_enabled: boolean }
+import { Sidebar } from './_components/sidebar';
+import { Topbar } from './_components/topbar';
+
+interface MeUser {
+  id: string;
+  email: string;
+  full_name: string;
+  mfa_enabled: boolean;
+}
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -35,27 +41,28 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     router.push('/login');
   }
 
-  if (loading) return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
+  if (loading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50">
+        <p className="text-sm text-gray-400">Loading…</p>
+      </div>
+    );
+  }
+
   if (!user) return null;
 
   return (
-    <div className="min-h-screen">
-      <header className="flex items-center justify-between border-b px-6 py-3">
-        <div className="flex items-center gap-4">
-          <span className="text-lg font-semibold">OMS SaaS</span>
-          <StoreSwitcher />
-        </div>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-muted-foreground">{user.email}</span>
-          {!user.mfa_enabled ? (
-            <a href="/settings/mfa" className="rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">
-              Enable 2FA
-            </a>
-          ) : null}
-          <Button variant="outline" size="sm" onClick={signOut}>Sign out</Button>
-        </div>
-      </header>
-      <main className="container mx-auto px-6 py-6">{children}</main>
+    <div className="flex h-screen overflow-hidden bg-gray-100">
+      <Sidebar />
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <Topbar
+          email={user.email}
+          fullName={user.full_name}
+          mfaEnabled={user.mfa_enabled}
+          onSignOut={signOut}
+        />
+        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+      </div>
     </div>
   );
 }

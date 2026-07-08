@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import * as request from 'supertest';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module.js';
 import { AppExceptionFilter } from '../src/common/filters/app-exception.filter.js';

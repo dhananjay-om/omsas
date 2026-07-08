@@ -74,6 +74,33 @@ export class JwtService {
     return { token, expiresIn: this.ttl };
   }
 
+  /**
+   * Produces a short-lived (15-minute) impersonation JWT signed with the same
+   * RS256 key pair.  The payload carries `impersonated: true` so audit trails
+   * and log queries can identify impersonation sessions.
+   */
+  signImpersonationToken(
+    payload: Pick<AccessTokenPayload, 'sub' | 'tid' | 'sid' | 'roles'>,
+  ): { token: string; expiresAt: Date } {
+    const IMPERSONATION_TTL_SEC = 15 * 60; // 15 minutes
+    const now = Math.floor(Date.now() / 1000);
+    const full = {
+      ...payload,
+      impersonated: true,
+      iat: now,
+      exp: now + IMPERSONATION_TTL_SEC,
+      iss: this.issuer,
+      aud: this.audience,
+    };
+    const header = { alg: 'RS256', typ: 'JWT' };
+    const headerB64 = base64url(JSON.stringify(header));
+    const payloadB64 = base64url(JSON.stringify(full));
+    const signingInput = `${headerB64}.${payloadB64}`;
+    const signature = nodeSign('RSA-SHA256', Buffer.from(signingInput), this.privateKey);
+    const token = `${signingInput}.${signature.toString('base64url')}`;
+    return { token, expiresAt: new Date((now + IMPERSONATION_TTL_SEC) * 1000) };
+  }
+
   verifyAccessToken(token: string): AccessTokenPayload {
     const parts = token.split('.');
     if (parts.length !== 3) throw new AppException('TOKEN_INVALID', 'Invalid JWT format');

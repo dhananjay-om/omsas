@@ -1,3 +1,3 @@
-export { OmsaasClient } from './client.js';
-export type { OmsaasClientOptions, RequestOptions } from './client.js';
-export { OmsaasApiError } from './errors.js';
+export { OmsaasClient } from './client';
+export type { OmsaasClientOptions, RequestOptions } from './client';
+export { OmsaasApiError } from './errors';

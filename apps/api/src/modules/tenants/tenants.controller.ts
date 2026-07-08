@@ -1,13 +1,11 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
 import { PrismaService } from '../../infrastructure/prisma.service.js';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 
 @ApiTags('tenants')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller({ path: 'tenants', version: '1' })
 export class TenantsController {
   constructor(private readonly prisma: PrismaService) {}

@@ -41,7 +41,8 @@ export class AppExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    this.logger.error('Unhandled exception', exception);
+    const err = exception instanceof Error ? exception : new Error(String(exception));
+    this.logger.error({ err: { message: err.message, stack: err.stack, name: err.name } }, 'Unhandled exception');
     this.send(res, HttpStatus.INTERNAL_SERVER_ERROR, {
       data: null,
       errors: [{ code: 'INTERNAL_ERROR', message: 'Internal server error', trace_id: requestId }],
